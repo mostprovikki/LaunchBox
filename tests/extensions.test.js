@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadExtensions, manifest, validateFields } from '../lib/extensions.js';
 import template from '../extensions/_template/index.js';
+import { extensions, tmpData } from './helpers.js';
 
 test('loadExtensions loads command+claude, skips _template', async () => {
   const exts = await loadExtensions();
@@ -66,4 +67,19 @@ test('claude command exports _qaInstance as CS_INSTANCE, and only when set', asy
   assert.deepEqual(claude.command({ params: { ...base, _qaInstance: 2 } }, { setting }).env, { CS_INSTANCE: '2' });
   assert.deepEqual(claude.command({ params: { ...base, _qaInstance: 0 } }, { setting }).env, { CS_INSTANCE: '0' });
   assert.equal(claude.command({ params: base }, { setting }).env, undefined, 'a manual job gets no slot');
+});
+
+// claude-scheduler-3xc.1: an unattended bead run must not load the repo's own
+// .claude/settings*.json hooks or .mcp.json servers (nor user-scope ones).
+test('a bead run is --restricted with an explicit tool list and no MCP; a manual job is unchanged', async () => {
+  tmpData(); // from Task 2 on, a bead run writes its gitconfig under CS_DATA, never ~/.launchbox
+  const claude = extensions.get('claude');
+  const setting = (k, d) => d;
+  const base = { prompt: 'p', model: 'default', permMode: 'acceptEdits', extraArgs: '' };
+  const bead = claude.command({ id: 'j1', cwd: '/tmp', params: { ...base, _beadId: 'sp-1', _projectPath: '/repo' } }, { setting }).args;
+  assert.ok(bead.includes('--restricted'), 'no user, project or local settings for unattended work');
+  assert.ok(bead.includes('--strict-mcp-config'), 'no MCP servers');
+  assert.ok(bead[bead.indexOf('--tools') + 1].split(' ').includes('Bash'), '--restricted drops Bash unless named');
+  const manual = claude.command({ id: 'j2', cwd: '/tmp', params: base }, { setting }).args;
+  assert.equal(manual.includes('--restricted'), false, 'a human-approved job keeps its project settings');
 });

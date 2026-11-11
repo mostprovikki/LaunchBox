@@ -2,6 +2,14 @@ import { execSync } from 'node:child_process';
 import { splitArgs } from '../../lib/validate.js';
 import { createFormatter } from './formatter.js';
 
+// A job LaunchBox made from a bead (lib/projects.js) runs unattended.
+export function isBeadRun(params) {
+  return Boolean(typeof params._beadId === 'string' && params._beadId);
+}
+
+// `--restricted` removes Bash (and WebFetch) unless `--tools` names it.
+export const BEAD_TOOLS = ['Bash', 'Read', 'Edit', 'Write', 'Glob', 'Grep', 'NotebookEdit', 'Skill', 'TodoWrite'];
+
 // Extension: headless Claude Code runs (`claude -p "<goal>"`).
 // Reference implementation — clone extensions/_template (or this dir) to add
 // your own job type; see extensions/README.md.
@@ -62,7 +70,15 @@ export default {
     if (p.model !== 'default') args.push('--model', p.model);
     if (p.permMode === 'acceptEdits') args.push('--permission-mode', 'acceptEdits');
     if (p.permMode === 'auto') args.push('--dangerously-skip-permissions');
-    args.push(...splitArgs(p.extraArgs));
+    if (isBeadRun(p)) {
+      // claude-scheduler-3xc.1: an unattended run loads no user, project or local
+      // settings (so no repo-committed hooks) and no MCP servers. extraArgs is
+      // ignored: bead rows never set it, and a future writer must not be able to
+      // re-add a bypass flag through it.
+      args.push('--restricted', '--strict-mcp-config', '--tools', BEAD_TOOLS.join(' '));
+    } else {
+      args.push(...splitArgs(p.extraArgs));
+    }
     // A bead run's QA instance slot (lib/projects.js, claude-scheduler-9u2): its
     // qa:v2 sandboxes read it to bind that instance's ports, not the primary's.
     if (Number.isInteger(p._qaInstance)) {
