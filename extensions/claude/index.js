@@ -7,7 +7,8 @@ export function isBeadRun(params) {
   return Boolean(typeof params._beadId === 'string' && params._beadId);
 }
 
-// `--restricted` removes Bash (and WebFetch) unless `--tools` names it.
+// `--restricted` removes Bash unless `--tools` names it (Bash probed, CLI 2.1.322).
+// TodoWrite was absent from the run's tool list on CLI 2.1.322 (3xc.1 Step 0 probe).
 export const BEAD_TOOLS = ['Bash', 'Read', 'Edit', 'Write', 'Glob', 'Grep', 'NotebookEdit', 'Skill', 'TodoWrite'];
 
 // Extension: headless Claude Code runs (`claude -p "<goal>"`).

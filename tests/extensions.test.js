@@ -83,3 +83,16 @@ test('a bead run is --restricted with an explicit tool list and no MCP; a manual
   const manual = claude.command({ id: 'j2', cwd: '/tmp', params: base }, { setting }).args;
   assert.equal(manual.includes('--restricted'), false, 'a human-approved job keeps its project settings');
 });
+
+// claude-scheduler-3xc.1: extraArgs is how a bypass flag would get back in, so a
+// bead run drops it; a manual job still passes it through.
+test('a bead run ignores extraArgs; a manual job still passes them', () => {
+  const claude = extensions.get('claude');
+  const setting = (k, d) => d;
+  const base = { prompt: 'p', model: 'default', permMode: 'acceptEdits', extraArgs: '--max-turns 9' };
+  const bead = claude.command({ id: 'j1', cwd: '/tmp', params: { ...base, _beadId: 'sp-1' } }, { setting }).args;
+  assert.equal(bead.includes('--max-turns'), false, 'a bead run must not take extraArgs');
+  assert.equal(bead.includes('9'), false, 'a bead run must not take extraArgs');
+  const manual = claude.command({ id: 'j2', cwd: '/tmp', params: base }, { setting }).args;
+  assert.deepEqual(manual.slice(manual.indexOf('--max-turns'), manual.indexOf('--max-turns') + 2), ['--max-turns', '9'], 'a manual job keeps its extraArgs');
+});
