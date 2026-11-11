@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
+import { existsSync } from 'node:fs';
+import { runHooksDir } from '../lib/run-profile.js';
 import { EventEmitter } from 'node:events';
 import { tmpData, fakeBd, bdReadyRow } from './helpers.js';
 import { openDb, createProject, getProject, updateProject, listProjects, getLease, listJobs, acquireLease, getRunUsage, recordRunUsage, avgDeltaForJob, setSetting, getRun, BEAD_OUTCOMES } from '../lib/db.js';
@@ -1565,4 +1567,71 @@ test('an active project cannot widen permMode by editing its own .scheduler.json
   assert.equal(
     pinPermMode(active, { defaults: { permMode: 'wat' } }, { defaults: { permMode: 'auto' } }).refused,
     true, 'widening FROM an unrecognised mode is still a widening');
+});
+
+// --- the bead-run profile's inputs (claude-scheduler-3xc.2) -------------------
+
+function profileSetup({ path = '/repo', worktrees = null } = {}) {
+  const row = JSON.stringify([bdReadyRow({ id: 'sp-1', labels: ['unattended'] })]);
+  const s = setup({
+    worktrees,
+    config: { ...CONFIG, gates: 'npm run check' },
+    bdHandlers: { ready: { stdout: row }, show: { stdout: row }, update: { stdout: JSON.stringify([bdReadyRow({ id: 'sp-1' })]) }, close: { stdout: '' } },
+  });
+  updateProject(s.db, s.project.id, { path });
+  return s;
+}
+
+test('a bead run quotes a project path with spaces the same way in the prompt and the allow rule', async () => {
+  const { projects, project, runner } = profileSetup({ path: '/repo with space' });
+  await projects.pollProject(project.id);
+  const { params } = runner.starts[0].job;
+  assert.equal(params._projectPath, '/repo with space');
+  assert.equal(params._gates, 'npm run check');
+  assert.ok(params.prompt.includes("bd -C '/repo with space' show sp-1"), params.prompt);
+  assert.ok(params.prompt.includes("bd -C '/repo with space' update sp-1 --append-notes"), 'the note line matches its allow rule too');
+  assert.ok(beadPrompt({ name: 'r', path: '/repo with space' }, { id: 'sp-1', title: 't' }, { autoLabel: 'unattended' })
+    .includes("bd -C '/repo with space' show sp-1"));
+});
+
+test('a bead run carries the owner\'s git identity and the common dir of its worktree', async () => {
+  const asked = [];
+  const worktrees = {
+    ensure: async (p, { beadId }) => ({ path: `/tmp/wt/repo--${beadId}`, created: true }),
+    snapshot: async () => ({ committed: false }),
+    remove: async () => ({ removed: true }),
+    identity: async (p) => { asked.push(['identity', p.path]); return { name: 'Jane Doe', email: 'jane@example.com', leakCheckEmail: null }; },
+    commonDir: async (path) => { asked.push(['commonDir', path]); return '/repo/.git'; },
+  };
+  const { db, projects, project, runner } = profileSetup({ worktrees });
+  setSetting(db, 'worktreeRoot', '/tmp/wt');
+  await projects.pollProject(project.id);
+  const { params } = runner.starts[0].job;
+  assert.deepEqual(params._gitIdentity, { name: 'Jane Doe', email: 'jane@example.com', leakCheckEmail: null });
+  assert.equal(params._commonDir, '/repo/.git');
+  assert.deepEqual(asked, [['identity', '/repo'], ['commonDir', '/tmp/wt/repo--sp-1']], 'the common dir of the worktree the run is in');
+});
+
+test('a bead whose git identity cannot be read is handed back, not run', async () => {
+  const worktrees = {
+    ensure: async (p, { beadId }) => ({ path: `/tmp/wt/repo--${beadId}`, created: true }),
+    snapshot: async () => ({ committed: false }),
+    remove: async () => ({ removed: true }),
+    identity: async () => { throw new Error('bad config line 3'); },
+    commonDir: async () => '/repo/.git',
+  };
+  const { db, projects, project, runner, bd } = profileSetup({ worktrees });
+  setSetting(db, 'worktreeRoot', '/tmp/wt');
+  await projects.pollProject(project.id);
+  assert.equal(runner.starts.length, 0);
+  assert.equal(getLease(db, project.id, 'sp-1')?.state ?? 'released', 'released');
+  assert.ok(bd.calls.filter((c) => c.sub === 'update').length >= 2, 'claimed, then un-claimed');
+});
+
+test('activation copies the trusted hooks even when the declaration cannot be read', () => {
+  const { projects, project } = setup();
+  const { project: kept, runHooks } = projects.adoptDeclaration(project.id, null);
+  assert.deepEqual(kept.config, project.config, 'null keeps the stored declaration');
+  assert.match(runHooks.sha256, /^[0-9a-f]{64}$/);
+  assert.ok(existsSync(join(runHooksDir(project.id), 'commit-msg')));
 });

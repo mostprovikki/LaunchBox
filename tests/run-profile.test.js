@@ -1,0 +1,144 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpData, tmpDir } from './helpers.js';
+import {
+  shq, allowedTools, runSettings, runGitConfig, writeRunGitConfig, runHooksDir, installRunHooks,
+} from '../lib/run-profile.js';
+
+// claude-scheduler-3xc.2: what an unattended Claude run may do. The values are
+// the plan's; the live probes that justify them are in the bead notes.
+const ctx = { cwd: '/wt', projectPath: '/repo', commonDir: '/repo/.git', dataDir: '/data' };
+
+test('shq survives every shell metacharacter', () => {
+  for (const s of ['a b', "it's", 'x$(touch p)', 'back`tick`', 'semi;colon']) {
+    assert.equal(execFileSync('/bin/zsh', ['-c', `printf %s ${shq(s)}`], { encoding: 'utf8' }), s);
+  }
+});
+
+test('every bead-run profile is sandboxed and denies push, network and the data dir', () => {
+  for (const permMode of ['default', 'acceptEdits', 'auto']) {
+    const s = runSettings({ permMode, ...ctx });
+    assert.deepEqual(JSON.parse(JSON.stringify(s)), s, 'serialisable');
+    assert.equal(s.sandbox.enabled, true, `${permMode} is sandboxed`);
+    assert.equal(s.sandbox.allowUnsandboxedCommands, false);
+    assert.equal((s.sandbox.excludedCommands ?? []).includes('git'), false, 'git is never excluded');
+    for (const r of ['Bash(git push:*)', 'Bash(curl:*)', "Bash(bd -C '/repo' create:*)", 'Read(//data/**)', 'Read(~/.gitconfig)']) {
+      assert.ok(s.permissions.deny.includes(r), `${permMode} denies ${r}`);
+    }
+    assert.ok(s.sandbox.filesystem.denyWrite.includes('/wt/.scheduler.json'));
+    assert.ok(s.sandbox.filesystem.denyWrite.includes('/repo/.git/hooks'));
+    assert.ok(s.sandbox.filesystem.allowWrite.includes('/repo/.git'));
+  }
+  assert.equal(runSettings({ permMode: 'auto', ...ctx }).sandbox.autoAllowBashIfSandboxed, true);
+  assert.equal(runSettings({ permMode: 'acceptEdits', ...ctx }).sandbox.autoAllowBashIfSandboxed, false);
+});
+
+// Step 0 probe: with the whole data dir in denyRead, every git command died on
+// "unable to access <run gitconfig>", and the trusted hook could not be read.
+// So the two run-owned dirs are carved back out, read-only, and nothing else is.
+test('the sandbox can read the run gitconfig and hooks, but not the rest of the data dir', () => {
+  const fs = runSettings({ permMode: 'auto', ...ctx }).sandbox.filesystem;
+  assert.ok(fs.denyRead.includes('/data'), 'the token and the db stay unreadable');
+  assert.deepEqual(fs.allowRead, ['/data/run-git', '/data/run-hooks']);
+  assert.equal(fs.allowWrite.some((p) => p.startsWith('/data')), false, 'run-owned files are read-only to the run');
+});
+
+test('default mode allows no edits and no git writes', () => {
+  const a = allowedTools({ permMode: 'default', projectPath: '/repo', beadId: 'sp-1', gates: null });
+  assert.equal(a.some((t) => /^(Edit|Write)$|git (add|commit)/.test(t)), false);
+  assert.ok(a.includes("Bash(bd -C '/repo' update sp-1 --append-notes:*)"));
+});
+
+test('acceptEdits and auto allow edits, the git verbs and the gates command', () => {
+  for (const permMode of ['acceptEdits', 'auto']) {
+    const a = allowedTools({ permMode, projectPath: '/repo', beadId: 'sp-1', gates: 'npm run check' });
+    for (const t of ['Edit', 'Write', 'Bash(git commit:*)', 'Bash(npm run check)']) assert.ok(a.includes(t), `${permMode} allows ${t}`);
+    assert.equal(a.includes('Bash(npm test)'), false, 'the declared gates replace the default');
+  }
+  assert.ok(allowedTools({ permMode: 'auto', projectPath: '/repo', beadId: 'sp-1', gates: null }).includes('Bash(npm test)'));
+});
+
+test('a run gitconfig never lets git invent an identity and has no credential helper', () => {
+  const t = runGitConfig({ name: 'Jane Doe', email: 'jane@example.com' });
+  assert.match(t, /email = jane@example\.com/);
+  assert.match(t, /useConfigOnly = true/);
+  assert.match(t, /\[credential\]\s*\n\s*helper =\s*$/m);
+  assert.match(t, /\[core\]\s*\n\s*askPass =\s*$/m);
+  const none = runGitConfig({ name: null, email: null });
+  assert.match(none, /useConfigOnly = true/, 'no identity -> git refuses instead of <login>@<host>');
+  assert.doesNotMatch(none, /email =/);
+});
+
+// Step 0 probe: the trusted leak-check copy reads `git config leak-check.email`,
+// which lives in the owner's global config that GIT_CONFIG_GLOBAL replaces — so
+// every commit was refused "no expected address". Carried over from the repo's
+// own resolved config, never derived from user.email.
+test('a run gitconfig carries the leak-check address only when the project has one', () => {
+  assert.match(runGitConfig({ name: 'Jane Doe', email: 'jane@example.com', leakCheckEmail: 'jane@example.org' }),
+    /\[leak-check\]\s*\n\s*email = jane@example\.org/);
+  assert.doesNotMatch(runGitConfig({ name: 'Jane Doe', email: 'jane@example.com' }), /leak-check/);
+});
+
+test('a run gitconfig refuses a value that would break out of its line', () => {
+  assert.throws(() => runGitConfig({ name: 'Jane\n[core]\n\thooksPath = /x', email: 'jane@example.com' }), /line break/);
+});
+
+test('the run gitconfig is private to the owner', () => {
+  const dir = tmpData();
+  const p = writeRunGitConfig('job-1', { name: 'Jane Doe', email: 'jane@example.com' });
+  assert.equal(p, join(dir, 'run-git', 'job-1.gitconfig'));
+  assert.equal(statSync(join(dir, 'run-git')).mode & 0o777, 0o700);
+  assert.equal(statSync(p).mode & 0o777, 0o600);
+  assert.match(readFileSync(p, 'utf8'), /jane@example\.com/);
+});
+
+test('the run hooks dir holds a commit-msg that runs only the trusted leak-check copy', () => {
+  tmpData();
+  const repo = tmpDir('cs-lc-');
+  mkdirSync(join(repo, '.claude/skills/leak-check'), { recursive: true });
+  writeFileSync(join(repo, '.claude/skills/leak-check/leak-check.sh'), 'exit 0\n');
+  const { dir, sha256 } = installRunHooks({ id: 'p1', path: repo });
+  assert.equal(dir, runHooksDir('p1'));
+  const hook = readFileSync(join(dir, 'commit-msg'), 'utf8');
+  assert.ok(hook.includes(join(dir, 'leak-check/leak-check.sh')));
+  assert.equal(hook.includes(repo), false, 'never execs the repo copy');
+  assert.equal(statSync(join(dir, 'commit-msg')).mode & 0o777, 0o700);
+  assert.match(sha256, /^[0-9a-f]{64}$/);
+  // A later edit to the repo copy must not reach the run: the copy is taken once.
+  writeFileSync(join(repo, '.claude/skills/leak-check/leak-check.sh'), 'touch pwned\n');
+  assert.equal(readFileSync(join(dir, 'leak-check/leak-check.sh'), 'utf8'), 'exit 0\n');
+});
+
+test('a project with no leak-check gets a commit-msg that just exits 0', () => {
+  tmpData();
+  const { dir } = installRunHooks({ id: 'p2', path: tmpDir('cs-nolc-') });
+  assert.equal(readFileSync(join(dir, 'commit-msg'), 'utf8'), '#!/bin/sh\nexit 0\n');
+});
+
+// Step 0 probe: GIT_CONFIG_COUNT reaches the gates' own fixture repos, and the
+// leak-check refused their commits. The hook checks the project's repo only.
+test('the trusted hook checks commits to the project repo and leaves other repos alone', () => {
+  tmpData();
+  const git = (cwd, ...a) => execFileSync('git', ['-C', cwd, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  const repo = tmpDir('cs-lcr-');
+  git(repo, 'init', '-q');
+  mkdirSync(join(repo, '.claude/skills/leak-check'), { recursive: true });
+  writeFileSync(join(repo, '.claude/skills/leak-check/leak-check.sh'), 'echo checked >&2; exit 3\n');
+  const { dir } = installRunHooks({ id: 'p3', path: repo });
+  const run = (cwd) => {
+    try { execFileSync('sh', [join(dir, 'commit-msg'), 'msg'], { cwd, stdio: ['ignore', 'pipe', 'pipe'] }); return 0; } catch (e) { return e.status; }
+  };
+  assert.equal(run(repo), 3, 'a commit to the project repo runs the leak-check');
+  const fixture = tmpDir('cs-fx-');
+  git(fixture, 'init', '-q');
+  assert.equal(run(fixture), 0, 'a fixture repo the gates made is not checked');
+  // A linked worktree shares the project's common dir, so its commits are checked.
+  git(repo, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '--allow-empty', '--no-verify', '-m', 'i');
+  const wt = join(tmpDir('cs-wt-'), 'w');
+  git(repo, 'worktree', 'add', '-q', '-b', 'b1', wt);
+  assert.equal(run(wt), 3, 'the bead worktree is the project repo');
+  assert.equal(readFileSync(join(dir, 'commit-msg'), 'utf8').includes(join(repo, '.claude')), false, 'never execs the repo copy');
+});

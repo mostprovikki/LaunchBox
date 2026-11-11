@@ -1176,7 +1176,9 @@ export function createApp({
     })) return;
     // Activation adopts the declaration as it is now, unpinned: this approval is
     // the human accepting it. Without it a widened permMode could never land.
-    if (declared) projects.adoptDeclaration(project.id, declared);
+    // Also copies the trusted hooks bead runs use (claude-scheduler-3xc.2); its
+    // hash goes in the response so the owner can see what was approved.
+    const adopted = state === 'active' ? projects.adoptDeclaration(project.id, declared) : null;
     // Probe before flipping the state so the response can say what activating
     // just signed up for, including a beads dir that doesn't resolve.
     let health = null;
@@ -1188,6 +1190,7 @@ export function createApp({
       health,
       reasons: projects.explain(updated, { config: parsed.config, health }),
       warnings: projects.warningsFor(updated.id),
+      ...(adopted ? { runHooks: { sha256: adopted.runHooks.sha256 } } : {}),
     });
   });
 

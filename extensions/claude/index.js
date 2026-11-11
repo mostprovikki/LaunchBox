@@ -1,5 +1,9 @@
 import { execSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { splitArgs } from '../../lib/validate.js';
+import { dataDir } from '../../lib/paths.js';
+import { allowedTools, runSettings, writeRunGitConfig, runHooksDir } from '../../lib/run-profile.js';
 import { createFormatter } from './formatter.js';
 
 // A job LaunchBox made from a bead (lib/projects.js) runs unattended.
@@ -10,6 +14,48 @@ export function isBeadRun(params) {
 // `--restricted` removes Bash unless `--tools` names it (Bash probed, CLI 2.1.322).
 // TodoWrite was absent from the run's tool list on CLI 2.1.322 (3xc.1 Step 0 probe).
 export const BEAD_TOOLS = ['Bash', 'Read', 'Edit', 'Write', 'Glob', 'Grep', 'NotebookEdit', 'Skill', 'TodoWrite'];
+
+// declared permMode -> the mode a bead run gets (claude-scheduler-3xc.2). Always
+// explicit: a dropped `--restricted` would otherwise inherit the user's
+// `defaultMode`. `auto` no longer means a bypass; it means "any command, inside
+// the sandbox" (autoAllowBashIfSandboxed in lib/run-profile.js).
+const BEAD_MODE = { default: 'dontAsk', acceptEdits: 'acceptEdits', auto: 'acceptEdits' };
+
+function beadRun(job, args) {
+  const p = job.params;
+  for (const k of ['_projectPath', '_commonDir', '_projectId']) {
+    if (typeof p[k] !== 'string' || !p[k]) throw new Error(`bead run ${p._beadId} has no ${k}; refusing to run it unconfined`);
+  }
+  // Written at activation (lib/projects.js adoptDeclaration). Without it git
+  // would find no hooks at all and the leak-check would silently not run.
+  const hooks = runHooksDir(p._projectId);
+  if (!existsSync(join(hooks, 'commit-msg'))) {
+    throw new Error(`project ${p._projectId} has no trusted run hooks; pause and re-activate it`);
+  }
+  const mode = BEAD_MODE[p.permMode] ?? 'dontAsk';
+  const ctx = { permMode: p.permMode, cwd: job.cwd, projectPath: p._projectPath, commonDir: p._commonDir, dataDir: dataDir() };
+  // claude-scheduler-3xc.1: no user, project or local settings (so no
+  // repo-committed hooks) and no MCP servers. extraArgs is ignored: bead rows
+  // never set it, and a future writer must not be able to re-add a bypass flag
+  // through it.
+  args.push('--restricted', '--strict-mcp-config', '--tools', BEAD_TOOLS.join(' '),
+    '--permission-mode', mode, ...(mode !== 'dontAsk' ? ['--permission-prompts', 'none'] : []),
+    '--settings', JSON.stringify(runSettings(ctx)),
+    '--allowedTools', ...allowedTools({ permMode: p.permMode, projectPath: p._projectPath, beadId: p._beadId, gates: p._gates ?? null }));
+  // Until Task 6 narrows it, the daemon env minus what must not leak through.
+  const env = { ...process.env };
+  delete env.CS_INSTANCE;
+  Object.assign(env, {
+    GIT_CONFIG_GLOBAL: writeRunGitConfig(job.id, p._gitIdentity),
+    GIT_CONFIG_NOSYSTEM: '1',
+    // Overrides any core.hooksPath in the repo's own config (`.beads/hooks`).
+    GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.hooksPath', GIT_CONFIG_VALUE_0: hooks,
+  });
+  // A bead run's QA instance slot (lib/projects.js, claude-scheduler-9u2): its
+  // qa:v2 sandboxes read it to bind that instance's ports, not the primary's.
+  if (Number.isInteger(p._qaInstance)) env.CS_INSTANCE = String(p._qaInstance);
+  return { args, env, envMode: 'replace' };
+}
 
 // Extension: headless Claude Code runs (`claude -p "<goal>"`).
 // Reference implementation — clone extensions/_template (or this dir) to add
@@ -69,22 +115,10 @@ export default {
     const p = job.params;
     const args = ['-p', p.prompt, '--output-format', 'stream-json', '--verbose'];
     if (p.model !== 'default') args.push('--model', p.model);
+    if (isBeadRun(p)) return { cmd: setting('claudePath', 'claude'), ...beadRun(job, args) };
     if (p.permMode === 'acceptEdits') args.push('--permission-mode', 'acceptEdits');
     if (p.permMode === 'auto') args.push('--dangerously-skip-permissions');
-    if (isBeadRun(p)) {
-      // claude-scheduler-3xc.1: an unattended run loads no user, project or local
-      // settings (so no repo-committed hooks) and no MCP servers. extraArgs is
-      // ignored: bead rows never set it, and a future writer must not be able to
-      // re-add a bypass flag through it.
-      args.push('--restricted', '--strict-mcp-config', '--tools', BEAD_TOOLS.join(' '));
-    } else {
-      args.push(...splitArgs(p.extraArgs));
-    }
-    // A bead run's QA instance slot (lib/projects.js, claude-scheduler-9u2): its
-    // qa:v2 sandboxes read it to bind that instance's ports, not the primary's.
-    if (Number.isInteger(p._qaInstance)) {
-      return { cmd: setting('claudePath', 'claude'), args, env: { CS_INSTANCE: String(p._qaInstance) } };
-    }
+    args.push(...splitArgs(p.extraArgs));
     return { cmd: setting('claudePath', 'claude'), args };
   },
 

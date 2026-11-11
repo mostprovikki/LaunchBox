@@ -609,3 +609,24 @@ test('ensure reuses a worktree when worktreeRoot is reached through a symlink', 
     assert.equal(removed.removed, true, 'remove() through the same symlinked root still reaps it');
   } finally { r.cleanup(); }
 });
+
+// claude-scheduler-3xc.2: the run profile is built from these two reads.
+test('identity reads the owner\'s git identity; an unset key is null, a git failure throws', async () => {
+  const values = { 'user.name': 'Jane Doe', 'user.email': 'jane@example.com' };
+  const git = fakeGit({ config: ({ args }) => (values[args[2]] ? { stdout: `${values[args[2]]}\n` } : { code: 1 }) });
+  const wt = createWorktrees({ execFileFn: git, log: () => {} });
+  assert.deepEqual(await wt.identity(PROJECT), { name: 'Jane Doe', email: 'jane@example.com', leakCheckEmail: null });
+  assert.equal(git.calls[0].opts.cwd, '/repo');
+  const broken = createWorktrees({ execFileFn: fakeGit({ config: { code: 128, stderr: 'fatal: bad config line 3' } }), log: () => {} });
+  await assert.rejects(broken.identity(PROJECT), /bad config line 3/);
+});
+
+test('commonDir asks git for the absolute common dir of the path it is given', async () => {
+  const git = fakeGit({ 'rev-parse': { stdout: '/repo/.git\n' } });
+  const wt = createWorktrees({ execFileFn: git, log: () => {} });
+  assert.equal(await wt.commonDir('/wt/x'), '/repo/.git');
+  assert.deepEqual(git.calls[0].args, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
+  assert.equal(git.calls[0].opts.cwd, '/wt/x');
+  const bad = createWorktrees({ execFileFn: fakeGit({ 'rev-parse': { code: 128, stderr: 'fatal: not a git repository' } }), log: () => {} });
+  await assert.rejects(bad.commonDir('/nope'), /not a git repository/);
+});

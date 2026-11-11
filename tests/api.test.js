@@ -15,6 +15,7 @@ import {
 } from '../lib/db.js';
 import { createBeads } from '../lib/beads.js';
 import { createProjects, parseProjectConfig } from '../lib/projects.js';
+import { installRunHooks } from '../lib/run-profile.js';
 import { createSessionIndex } from '../lib/sessions.js';
 import { createRunner } from '../lib/runner.js';
 import { createScheduler } from '../lib/scheduler.js';
@@ -99,6 +100,7 @@ async function bootWithUsage({ fiveHour = 20, sevenDay = 20, buckets = [], reset
     readyFor: () => ({ count: 2, at: new Date().toISOString() }),
     async refreshHealth() { return { ok: true, busy: false, beadsDir: '/tmp/fx/.beads' }; },
     async readDeclaration() { return null; },
+    adoptDeclaration: () => ({ project: null, runHooks: { sha256: '0'.repeat(64) } }),
     explain: () => [],
     warningsFor: () => [],
     async pollProject(projectId, opts) {
@@ -1019,7 +1021,7 @@ const PROJECT_CONFIG = {
 // contract test below asserts on — so the rest of this section boots its own app
 // with the real engine behind a fake `bd`. No test may shell out to the real
 // binary, same rule as "no test spawns the real claude".
-async function bootWithProjects({ handlers = {}, fsx = null } = {}) {
+async function bootWithProjects({ handlers = {}, fsx = null, worktrees = null } = {}) {
   const dir = tmpData();
   ensureDirs();
   const db = openDb(join(dir, 'test.db'));
@@ -1041,6 +1043,7 @@ async function bootWithProjects({ handlers = {}, fsx = null } = {}) {
     // Discovery reads the filesystem through this seam, so a test says what is
     // out there instead of depending on whatever happens to be on this machine.
     fsx: fsx ?? { readdir: async () => [], readFile: async () => { throw new Error('ENOENT'); } },
+    ...(worktrees ? { worktrees } : {}),
   });
   currentToken = ensureToken();
   const app = createApp({ db, runner, scheduler, extensions, awake: null, projects, beads, token: currentToken });
@@ -1656,7 +1659,10 @@ test('DELETE refuses while a bead is leased, and force overrides', async (t) => 
 });
 
 test('DELETE clears the bead job rows it materialised rather than orphaning them', async (t) => {
+  // The real claude extension builds this run, so it needs what production
+  // has: a git identity and common dir, and the hooks activation copied.
   const p = await bootWithProjects({
+    worktrees: { identity: async () => ({ name: null, email: null, leakCheckEmail: null }), commonDir: async () => '/repo/.git' },
     handlers: {
       ready: { stdout: JSON.stringify([bdReadyRow({ id: 'sp-1', labels: ['unattended'] })]) },
       show: { stdout: JSON.stringify([bdReadyRow({ id: 'sp-1', labels: ['unattended'] })]) },
@@ -1667,6 +1673,7 @@ test('DELETE clears the bead job rows it materialised rather than orphaning them
   const proj = createProject(p.db, {
     name: 'repo', path: '/repo', state: 'active', config: PROJECT_CONFIG, beadsDir: '/repo/.beads',
   });
+  installRunHooks(proj);
 
   let r = await req(p.base(), 'POST', `/api/projects/${proj.id}/poll`);
   assert.equal(r.status, 200);
@@ -1946,6 +1953,7 @@ async function bootGated(answer) {
   const projects = {
     refreshHealth: async () => ({ ok: true, busy: false }),
     readDeclaration: async () => null,
+    adoptDeclaration: () => ({ project: null, runHooks: { sha256: '0'.repeat(64) } }),
     explain: () => [],
     warningsFor: () => [],
     busyStreakFor: () => 0,
@@ -2204,4 +2212,22 @@ test('jobs/tokens: sums deduped session tokens per job over the window; a resume
   });
   // Same global token gate as every other /api route.
   assert.equal((await req(base(), 'GET', '/api/jobs/tokens', null, { token: 'wrong' })).status, 401);
+});
+
+// claude-scheduler-3xc.2: activation is when the trusted leak-check copy bead
+// runs use is taken, and the response names what was copied.
+test('activation copies the project\'s leak-check into a daemon-owned hooks dir and reports its hash', async (t) => {
+  const p = await bootWithProjects();
+  t.after(() => p.close());
+  const dir = tmpDir('cs-act-');
+  mkdirSync(join(dir, '.claude/skills/leak-check'), { recursive: true });
+  writeFileSync(join(dir, '.claude/skills/leak-check/leak-check.sh'), 'exit 0\n');
+  const proj = createProject(p.db, { name: 'repo', path: dir, state: 'pending', config: PROJECT_CONFIG, beadsDir: '/repo/.beads' });
+  const r = await req(p.base(), 'PUT', `/api/projects/${proj.id}`, { state: 'active' });
+  assert.equal(r.status, 200);
+  assert.match(r.body.runHooks.sha256, /^[0-9a-f]{64}$/);
+  const hook = readFileSync(join(process.env.CS_DATA, 'run-hooks', proj.id, 'commit-msg'), 'utf8');
+  assert.ok(hook.includes(join(process.env.CS_DATA, 'run-hooks', proj.id, 'leak-check/leak-check.sh')), hook);
+  const paused = await req(p.base(), 'PUT', `/api/projects/${proj.id}`, { state: 'paused' });
+  assert.equal('runHooks' in paused.body, false, 'pausing copies nothing');
 });

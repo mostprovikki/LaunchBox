@@ -767,3 +767,24 @@ test('kill outranks a wind-down already in progress', async () => {
   assert.deepEqual(spawnFn.calls[0].child.signals, ['SIGINT', 'SIGTERM']);
   assert.equal(getRun(db, run.id).status, 'killed', 'an explicit kill is not reported as a clean stop');
 });
+
+// claude-scheduler-3xc.2: a bead run's env is built from scratch, so a secret in
+// the daemon's own environment does not reach the agent. Any other spec keeps
+// the old merge, which the claude extension's manual jobs and the command
+// extension still rely on.
+test('a replace-mode spec env is the whole child env', () => {
+  const { db, spawnFn } = setup();
+  process.env.LB_TEST_SECRET = 'x';
+  try {
+    const exts = new Map(extensions);
+    exts.set('sealed', { ...exts.get('command'), id: 'sealed', command: () => ({ cmd: '/bin/true', args: [], env: { PATH: '/bin' }, envMode: 'replace' }) });
+    exts.set('merged', { ...exts.get('command'), id: 'merged', command: () => ({ cmd: '/bin/true', args: [], env: { PATH: '/bin' } }) });
+    const runner2 = createRunner({ db, extensions: exts, spawnFn, notifyFn: () => {} });
+    runner2.start(createJob(db, { ...validJob({ type: 'command', command: 'true' }), type: 'sealed' }), 'manual');
+    assert.deepEqual(spawnFn.calls[0].opts.env, { PATH: '/bin' });
+    runner2.start(createJob(db, { ...validJob({ type: 'command', command: 'true' }), type: 'merged' }), 'manual');
+    assert.equal(spawnFn.calls[1].opts.env.LB_TEST_SECRET, 'x', 'without replace, the daemon env is still merged in');
+  } finally {
+    delete process.env.LB_TEST_SECRET;
+  }
+});
