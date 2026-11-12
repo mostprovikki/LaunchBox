@@ -167,3 +167,21 @@ test('a bead run of a project with no trusted hooks is refused: git would run no
   assert.throws(() => claude.command({ id: 'j', cwd: '/tmp', params: { prompt: 'p', model: 'default', permMode: 'auto', ...BEAD } }, { setting }),
     /no trusted run hooks; pause and re-activate/);
 });
+
+// Review M6: a GIT_* var in the daemon's env would undo the run's git vars.
+test('a bead run drops every GIT_* var the daemon has before setting its own', () => {
+  beadData();
+  const claude = extensions.get('claude');
+  const setting = (k, d) => d;
+  process.env.GIT_DIR = '/elsewhere/.git';
+  process.env.GIT_CONFIG_PARAMETERS = "'core.hooksPath'='/x'";
+  try {
+    const { env } = claude.command({ id: 'j', cwd: '/tmp', params: { prompt: 'p', model: 'default', permMode: 'auto', ...BEAD } }, { setting });
+    assert.equal('GIT_DIR' in env, false);
+    assert.equal('GIT_CONFIG_PARAMETERS' in env, false);
+    assert.equal(env.GIT_CONFIG_KEY_0, 'core.hooksPath');
+  } finally {
+    delete process.env.GIT_DIR;
+    delete process.env.GIT_CONFIG_PARAMETERS;
+  }
+});

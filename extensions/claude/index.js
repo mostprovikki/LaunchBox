@@ -33,7 +33,7 @@ function beadRun(job, args) {
     throw new Error(`project ${p._projectId} has no trusted run hooks; pause and re-activate it`);
   }
   const mode = BEAD_MODE[p.permMode] ?? 'dontAsk';
-  const ctx = { permMode: p.permMode, cwd: job.cwd, projectPath: p._projectPath, commonDir: p._commonDir, dataDir: dataDir() };
+  const ctx = { permMode: p.permMode, cwd: job.cwd, projectPath: p._projectPath, commonDir: p._commonDir, dataDir: dataDir(), beadId: p._beadId };
   // claude-scheduler-3xc.1: no user, project or local settings (so no
   // repo-committed hooks) and no MCP servers. extraArgs is ignored: bead rows
   // never set it, and a future writer must not be able to re-add a bypass flag
@@ -43,8 +43,9 @@ function beadRun(job, args) {
     '--settings', JSON.stringify(runSettings(ctx)),
     '--allowedTools', ...allowedTools({ permMode: p.permMode, projectPath: p._projectPath, beadId: p._beadId, gates: p._gates ?? null }));
   // Until Task 6 narrows it, the daemon env minus what must not leak through.
-  const env = { ...process.env };
-  delete env.CS_INSTANCE;
+  // GIT_* goes too (review M6): a GIT_DIR, GIT_CONFIG_PARAMETERS or extra
+  // GIT_CONFIG_KEY_n from the daemon's env would undo the git vars below.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_') && k !== 'CS_INSTANCE'));
   Object.assign(env, {
     GIT_CONFIG_GLOBAL: writeRunGitConfig(job.id, p._gitIdentity),
     GIT_CONFIG_NOSYSTEM: '1',

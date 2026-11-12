@@ -3,10 +3,20 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
 import { tmpData, fakeBd, bdReadyRow, waitFor } from './helpers.js';
-import { openDb, createProject, getLease, setSetting } from '../lib/db.js';
+import { openDb, createProject as createProjectRow, getLease, setSetting } from '../lib/db.js';
+import { installRunHooks } from '../lib/run-profile.js';
 import { createBeads } from '../lib/beads.js';
 import { createProjects } from '../lib/projects.js';
 import { createWorktrees, worktreeName, branchFor, WorktreeError } from '../lib/worktree.js';
+
+// Every project here is as activation leaves it: with its trusted hooks copy,
+// which the poller requires before it starts a bead (claude-scheduler-3xc.2).
+// `createProjectRow` is a project activated before that copy existed.
+const createProject = (db, fields) => {
+  const p = createProjectRow(db, fields);
+  installRunHooks(p);
+  return p;
+};
 
 // `fakeBd` is a generic execFile fake keyed by first arg, so it stands in for
 // `git` here just as well as for `bd`.
@@ -435,6 +445,7 @@ for (const [label, gitOverrides, reasonPattern] of [
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, lstatSync, readlinkSync, symlinkSync, existsSync, rmSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+
 
 const g = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8' });
 function assetRepo(ignore = '.venv\nshared/.model-cache\n') {

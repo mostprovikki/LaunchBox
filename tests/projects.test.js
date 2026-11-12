@@ -2,12 +2,21 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { existsSync } from 'node:fs';
-import { runHooksDir } from '../lib/run-profile.js';
+import { runHooksDir, installRunHooks } from '../lib/run-profile.js';
 import { EventEmitter } from 'node:events';
 import { tmpData, fakeBd, bdReadyRow } from './helpers.js';
-import { openDb, createProject, getProject, updateProject, listProjects, getLease, listJobs, acquireLease, getRunUsage, recordRunUsage, avgDeltaForJob, setSetting, getRun, BEAD_OUTCOMES } from '../lib/db.js';
+import { openDb, createProject as createProjectRow, getProject, updateProject, listProjects, getLease, listJobs, acquireLease, getRunUsage, recordRunUsage, avgDeltaForJob, setSetting, getRun, BEAD_OUTCOMES } from '../lib/db.js';
 import { createBeads } from '../lib/beads.js';
 import { createProjects, parseProjectConfig, rejectedConfig, completionMarker, beadPrompt, pinPermMode } from '../lib/projects.js';
+
+// Every project here is as activation leaves it: with its trusted hooks copy,
+// which the poller requires before it starts a bead (claude-scheduler-3xc.2).
+// `createProjectRow` is a project activated before that copy existed.
+const createProject = (db, fields) => {
+  const p = createProjectRow(db, fields);
+  installRunHooks(p);
+  return p;
+};
 
 function freshDb() {
   return openDb(join(tmpData(), 'test.db'));
@@ -81,6 +90,18 @@ test('autoLabel is mandatory — its absence is an error, never "run everything"
   assert.equal(good.ok, true);
   assert.equal(good.config.autoLabel, 'unattended');
   assert.equal(good.config.maxConcurrent, 1, 'conservative default');
+});
+
+// claude-scheduler-3xc.2 review M4: gates becomes a literal allow rule.
+test('gates: a glob, compound or substitution is refused, a plain command is kept', () => {
+  const base = { autoLabel: 'unattended' };
+  for (const g of ['npm test', 'npm run check -- --ci', 'make test']) assert.equal(parseProjectConfig({ ...base, gates: g }).config.gates, g);
+  for (const g of ['npm *', 'npm test && rm -rf ~', 'npm test; curl x', 'a | b', 'echo $(id)', 'echo `id`', 't?st', 'x[1]', 'npm test)', 'a\nb', 'a & b']) {
+    const r = parseProjectConfig({ ...base, gates: g });
+    assert.equal(r.ok, false, JSON.stringify(g));
+    assert.match(r.errors.join('\n'), /gates must be one plain command/);
+    assert.equal(r.config.gates, null);
+  }
 });
 
 test('gates: optional, must be a non-empty string when present', () => {
@@ -676,7 +697,6 @@ test('re-running one bead reuses its job row, so learned cost accumulates', asyn
   assert.equal(listJobs(db)[0].id, jobId);
   assert.equal(avgDeltaForJob(db, jobId).median.five_hour, 4, 'cost history survives the next run');
 });
-
 
 // --- per-bead model override (claude-scheduler-7v1) ---------------------
 // A `model:<name>` label picks the model for that one bead; everything else
@@ -1634,4 +1654,34 @@ test('activation copies the trusted hooks even when the declaration cannot be re
   assert.deepEqual(kept.config, project.config, 'null keeps the stored declaration');
   assert.match(runHooks.sha256, /^[0-9a-f]{64}$/);
   assert.ok(existsSync(join(runHooksDir(project.id), 'commit-msg')));
+});
+
+// Review I3: a project activated before the trusted hooks copy existed is
+// refused before anything is spent on it, and the project carries one warning
+// saying why (rebuilt each poll, like a permMode refusal).
+test('a project with no trusted hooks copy starts nothing, claims nothing and says why', async () => {
+  const row = JSON.stringify([bdReadyRow({ id: 'sp-1', labels: ['unattended'] })]);
+  const db = freshDb();
+  const bd = fakeBd({
+    '--version': { stdout: 'bd version 1.1.0 (Homebrew)' },
+    where: { stdout: JSON.stringify({ path: '/repo/.beads', database_path: '/repo/.beads/embeddeddolt' }) },
+    ready: { stdout: row }, show: { stdout: row }, update: { stdout: row },
+  });
+  const runner = fakeRunner({ db });
+  const project = createProjectRow(db, { name: 'repo', path: '/repo', state: 'active', config: CONFIG, beadsDir: '/repo/.beads' });
+  const projects = createProjects({ db, beads: createBeads({ execFileFn: bd }), runner });
+  const said = [];
+  projects.events.on('warning', (w) => said.push(w));
+  await projects.pollProject(project.id);
+  await projects.pollProject(project.id);
+  assert.equal(runner.starts.length, 0);
+  assert.equal(bd.calls.filter((c) => c.sub === 'update').length, 0, 'no claim');
+  assert.equal(getLease(db, project.id, 'sp-1'), null, 'no lease');
+  assert.equal(projects.warningsFor(project.id).filter((w) => /no trusted run hooks/.test(w)).length, 1);
+  assert.ok(said.some((w) => /no trusted run hooks/.test(w.message)), 'raised as a warning event, like a permMode refusal');
+  // Re-activation takes the copy, answers the warning, and the next poll runs.
+  projects.adoptDeclaration(project.id, null);
+  assert.deepEqual(projects.warningsFor(project.id).filter((w) => /no trusted run hooks/.test(w)), []);
+  await projects.pollProject(project.id);
+  assert.equal(runner.starts.length, 1);
 });

@@ -52,10 +52,13 @@ test('default mode allows no edits and no git writes', () => {
   assert.ok(a.includes("Bash(bd -C '/repo' update sp-1 --append-notes:*)"));
 });
 
-test('acceptEdits and auto allow edits, the git verbs and the gates command', () => {
+// Review C1: a bare Edit/Write allow is an allow everywhere. acceptEdits accepts
+// edits in the working dir by itself; anything else is a prompt nobody answers.
+test('acceptEdits and auto allow the git verbs and the gates command, and no bare file-tool rule', () => {
   for (const permMode of ['acceptEdits', 'auto']) {
     const a = allowedTools({ permMode, projectPath: '/repo', beadId: 'sp-1', gates: 'npm run check' });
-    for (const t of ['Edit', 'Write', 'Bash(git commit:*)', 'Bash(npm run check)']) assert.ok(a.includes(t), `${permMode} allows ${t}`);
+    for (const t of ['Bash(git commit:*)', 'Bash(npm run check)']) assert.ok(a.includes(t), `${permMode} allows ${t}`);
+    for (const t of ['Edit', 'Write', 'NotebookEdit']) assert.equal(a.includes(t), false, `${permMode} has no bare ${t}`);
     assert.equal(a.includes('Bash(npm test)'), false, 'the declared gates replace the default');
   }
   assert.ok(allowedTools({ permMode: 'auto', projectPath: '/repo', beadId: 'sp-1', gates: null }).includes('Bash(npm test)'));
@@ -141,4 +144,61 @@ test('the trusted hook checks commits to the project repo and leaves other repos
   git(repo, 'worktree', 'add', '-q', '-b', 'b1', wt);
   assert.equal(run(wt), 3, 'the bead worktree is the project repo');
   assert.equal(readFileSync(join(dir, 'commit-msg'), 'utf8').includes(join(repo, '.claude')), false, 'never execs the repo copy');
+});
+
+test('file-tool denies are absolute for the data dir and the primary checkout', () => {
+  const deny = runSettings({ permMode: 'auto', ...ctx }).permissions.deny;
+  for (const r of ['Edit(//data/**)', 'Edit(//repo/.scheduler.json)', 'Edit(//repo/.claude/**)', 'Edit(//repo/.beads/hooks/**)']) {
+    assert.ok(deny.includes(r), `denies ${r}`);
+  }
+});
+
+// Review I1: with extensions.worktreeConfig, a worktree's own config can set
+// core.fsmonitor, which the daemon's unsandboxed `git status` would then run.
+test('the run cannot write any worktree config', () => {
+  const w = runSettings({ permMode: 'auto', ...ctx }).sandbox.filesystem.denyWrite;
+  assert.ok(w.includes('/repo/.git/config.worktree'));
+  assert.ok(w.includes('/repo/.git/worktrees/*/config.worktree'));
+});
+
+// Review M1: with no worktree root the run's cwd is the checkout, whose .beads
+// is the real database dir — a deny there would cancel the allow.
+test('with no worktree, bd can still write the real .beads; with one, the hollow copy is denied', () => {
+  const flat = runSettings({ permMode: 'auto', ...ctx, cwd: '/repo' }).sandbox.filesystem;
+  assert.ok(flat.allowWrite.includes('/repo/.beads'));
+  assert.equal(flat.denyWrite.includes('/repo/.beads'), false);
+  assert.ok(flat.denyWrite.includes('/repo/.beads/hooks'), 'its hooks dir stays denied');
+  assert.ok(runSettings({ permMode: 'auto', ...ctx }).sandbox.filesystem.denyWrite.includes('/wt/.beads'));
+  // An Edit deny becomes a sandbox write deny too (fix-round probe), so the
+  // checkout's .beads gets no Edit deny either — only its hooks dir.
+  const deny = runSettings({ permMode: 'auto', ...ctx, cwd: '/repo' }).permissions.deny;
+  assert.equal(deny.some((r) => /^Edit\((\/\/repo\/)?\.beads\/\*\*\)$/.test(r)), false, deny.filter((r) => r.includes('.beads')).join(' '));
+  assert.ok(deny.includes('Edit(//repo/.beads/hooks/**)'));
+  assert.ok(runSettings({ permMode: 'auto', ...ctx }).permissions.deny.includes('Edit(//wt/.beads/**)'));
+});
+
+// Review M4: the id is interpolated into permission rules.
+test('a bead id that is not a plain token is refused before it reaches a rule', () => {
+  for (const beadId of ['sp-1) Bash(*', 'sp 1', '', null, 'a*b']) {
+    assert.throws(() => allowedTools({ permMode: 'auto', projectPath: '/repo', beadId, gates: null }), /bead id/);
+    if (beadId !== null) assert.throws(() => runSettings({ permMode: 'auto', ...ctx, beadId }), /bead id/);
+  }
+});
+
+// Review M5: more bd verbs in the backstop, in both the bare and the -C form.
+test('the bd backstop denies sql, delete, reopen and a status or label change on the run\'s bead', () => {
+  const deny = runSettings({ permMode: 'auto', ...ctx, beadId: 'sp-1' }).permissions.deny;
+  for (const r of ['Bash(bd sql:*)', "Bash(bd -C '/repo' delete:*)", 'Bash(bd reopen:*)',
+    "Bash(bd -C '/repo' update sp-1 --status:*)", 'Bash(bd update sp-1 --add-label:*)']) {
+    assert.ok(deny.includes(r), `denies ${r}`);
+  }
+});
+
+// ⚠️ probe: sandbox paths are globs, and no escape is documented.
+test('a path with a glob character is refused, not turned into a pattern', () => {
+  for (const bad of ['/repo[1]', '/re*po', '/rep?', '/r{a,b}']) {
+    assert.throws(() => runSettings({ permMode: 'auto', ...ctx, projectPath: bad }), /glob character/);
+    assert.throws(() => runSettings({ permMode: 'auto', ...ctx, cwd: bad }), /glob character/);
+  }
+  assert.throws(() => runSettings({ permMode: 'auto', ...ctx, commonDir: null }), /absolute commonDir/);
 });
