@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpData, tmpDir } from './helpers.js';
 import {
@@ -201,4 +201,22 @@ test('a path with a glob character is refused, not turned into a pattern', () =>
     assert.throws(() => runSettings({ permMode: 'auto', ...ctx, cwd: bad }), /glob character/);
   }
   assert.throws(() => runSettings({ permMode: 'auto', ...ctx, commonDir: null }), /absolute commonDir/);
+});
+
+test('installRunHooks leaves prior trusted hooks intact when copying a broken symlink fails', () => {
+  const data = tmpData();
+  const repo = tmpDir('cs-atomic-');
+  const lcDir = join(repo, '.claude/skills/leak-check');
+  mkdirSync(lcDir, { recursive: true });
+  writeFileSync(join(lcDir, 'leak-check.sh'), '#!/bin/sh\nexit 0\n');
+  const first = installRunHooks({ id: 'p-atomic', path: repo });
+  assert.equal(readFileSync(join(first.dir, 'leak-check/leak-check.sh'), 'utf8'), '#!/bin/sh\nexit 0\n');
+
+  writeFileSync(join(lcDir, 'leak-check.sh'), '#!/bin/sh\nexit 99\n');
+  symlinkSync('/nonexistent/target', join(lcDir, 'broken-link'));
+  assert.throws(() => installRunHooks({ id: 'p-atomic', path: repo }));
+
+  assert.equal(existsSync(join(first.dir, 'commit-msg')), true, 'prior commit-msg remains');
+  assert.equal(readFileSync(join(first.dir, 'leak-check/leak-check.sh'), 'utf8'), '#!/bin/sh\nexit 0\n', 'prior leak-check copy remains intact');
+  assert.deepEqual(readdirSync(join(data, 'run-hooks')), ['p-atomic'], 'no staging or backup dir left behind');
 });

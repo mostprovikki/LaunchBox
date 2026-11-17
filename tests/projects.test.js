@@ -411,6 +411,36 @@ test('past five live runs there is no slot — never a shared one', async () => 
   assert.deepEqual(slotsOf(runner), [0, 1, 2, 3, 4, undefined]);
 });
 
+test('tryRun frees qaSlot when runner fails synchronously or skips', async () => {
+  for (const mode of ['skipped', 'fail']) {
+    const ctx = slotSetup(1);
+    const { projects, project, runner, db, setReady } = ctx;
+    let n = 0;
+    const origStart = runner.start;
+    runner.start = (job, trigger) => {
+      n++;
+      if (n <= 6) {
+        const id = `early-${n}`;
+        db.prepare('INSERT INTO runs (id, jobId, status, trigger, createdAt) VALUES (?, ?, ?, ?, ?)')
+          .run(id, job.id, mode, trigger, new Date().toISOString());
+        const run = { id, jobId: job.id, status: mode, trigger, ...(mode === 'skipped' ? { meta: { skipReason: 'budget' } } : {}) };
+        runner.starts.push({ job, trigger, run });
+        if (mode === 'fail') runner.events.emit(`done:${id}`, 'fail');
+        return run;
+      }
+      return origStart(job, trigger);
+    };
+    for (let i = 1; i <= 6; i++) {
+      setReady([`sp-${i}`]);
+      await projects.pollProject(project.id);
+    }
+    setReady(['sp-7']);
+    await projects.pollProject(project.id);
+    assert.equal(runner.starts.length, 7, mode);
+    assert.equal(slotsOf(runner)[6], 0, `${mode} must free its slot so the next run gets slot 0 instead of exhausting QA_SLOTS`);
+  }
+});
+
 test('maxConcurrent caps how many beads a project runs at once', async () => {
   const { projects, project, runner } = setup({
     config: { ...CONFIG, maxConcurrent: 2 },
@@ -1235,6 +1265,22 @@ test('an unrecognised permMode is an error, not a silent downgrade', () => {
   assert.match(r.errors.join(' '), /permMode/);
   // It still resolves to the safe value, so a typo cannot widen permissions.
   assert.equal(r.config.defaults.permMode, 'default');
+});
+
+test('defaults.model rejects flag-like or whitespace values', () => {
+  assert.equal(parseProjectConfig({ autoLabel: 'x' }).config.defaults.model, 'default');
+  const ok = parseProjectConfig({ autoLabel: 'x', defaults: { model: 'claude-sonnet-4-5' } });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.config.defaults.model, 'claude-sonnet-4-5');
+
+  for (const bad of ['', ' ', '-evil', '--dangerously-skip-permissions', 'op us', 'opus\n--bad', 123, { a: 1 }]) {
+    const r = parseProjectConfig({ autoLabel: 'x', defaults: { model: bad } });
+    assert.equal(r.ok, false, JSON.stringify(bad));
+    assert.match(r.errors.join('\n'), /defaults\.model must be a model name/);
+    assert.equal(r.config.defaults.model, 'default', 'invalid model must not survive into stored config');
+    const reparsed = parseProjectConfig(JSON.parse(JSON.stringify(r.config)));
+    assert.equal(reparsed.ok, false, 'rejection survives store round-trip');
+  }
 });
 
 // --- repo-declared budget ------------------------------------------------

@@ -151,15 +151,18 @@ test('snapshot commits a dirty worktree as wip(<bead>) with the scheduler identi
   const r = await wt.snapshot(PROJECT, { root: '/outside', beadId: 'sp-1' });
   assert.equal(r.committed, true);
   assert.equal(r.sha, 'abc1234');
-  const commit = dirty.calls.find((c) => c.args[0] === '-c' || c.args[0] === 'commit');
+  const commit = dirty.calls.find((c) => c.args.includes('commit'));
   assert.ok(commit, 'a commit was made');
   assert.ok(commit.args.includes('user.name=LaunchBox'), 'committed as the scheduler, not as the owner');
   assert.ok(commit.args.some((a) => /^wip\(sp-1\): uncommitted work at run end$/.test(a)), 'fixed-form message the review queue recognises');
   assert.equal(commit.opts.cwd, join('/outside', worktreeName(PROJECT, 'sp-1')), 'runs IN the bead worktree');
   // -A on purpose here and nowhere else: the point is to lose nothing. `.beads/`
   // is excluded (see the next test) — this is the final shape of that call.
-  const add = dirty.calls.find((c) => c.args[0] === 'add');
-  assert.deepEqual(add.args, ['add', '-A', '--', '.', ':(exclude).beads']);
+  const hasPair = (args, k, v) => args.some((a, i) => a === k && args[i + 1] === v);
+  const add = dirty.calls.find((c) => c.args.includes('add'));
+  assert.ok(hasPair(add.args, '-c', 'core.fsmonitor='), 'disables fsmonitor');
+  assert.ok(hasPair(add.args, '-c', 'core.hooksPath=/dev/null'), 'disables repo hooks');
+  assert.deepEqual(add.args.slice(-5), ['add', '-A', '--', '.', ':(exclude).beads']);
 
   const clean = fakeGit({ status: { stdout: '' } });
   const wt2 = createWorktrees({ execFileFn: clean });
@@ -175,8 +178,11 @@ test('snapshot never touches .beads/ — the scheduler owns bead writes, and a s
   });
   const wt = createWorktrees({ execFileFn: git });
   await wt.snapshot(PROJECT, { root: '/outside', beadId: 'sp-1' });
-  const add = git.calls.find((c) => c.args[0] === 'add');
-  assert.deepEqual(add.args, ['add', '-A', '--', '.', ':(exclude).beads']);
+  const hasPair = (args, k, v) => args.some((a, i) => a === k && args[i + 1] === v);
+  const add = git.calls.find((c) => c.args.includes('add'));
+  assert.ok(hasPair(add.args, '-c', 'core.fsmonitor='), 'disables fsmonitor');
+  assert.ok(hasPair(add.args, '-c', 'core.hooksPath=/dev/null'), 'disables repo hooks');
+  assert.deepEqual(add.args.slice(-5), ['add', '-A', '--', '.', ':(exclude).beads']);
 });
 
 test('snapshot surfaces an unreadable HEAD after a successful commit, rather than a silent null sha', async () => {
@@ -640,4 +646,63 @@ test('commonDir asks git for the absolute common dir of the path it is given', a
   assert.equal(git.calls[0].opts.cwd, '/wt/x');
   const bad = createWorktrees({ execFileFn: fakeGit({ 'rev-parse': { code: 128, stderr: 'fatal: not a git repository' } }), log: () => {} });
   await assert.rejects(bad.commonDir('/nope'), /not a git repository/);
+});
+
+// claude-scheduler-3xc.2 review C1 (daemon side): snapshot runs outside the sandbox
+// against a worktree whose git metadata an agent could write.
+test('snapshot refuses a tampered .git pointer or forged commondir', async () => {
+  const r = assetRepo();
+  try {
+    const wt = createWorktrees();
+    const evil = join(r.base, 'evil-repo');
+    mkdirSync(evil);
+    g(evil, 'init', '-q', '-b', 'main');
+    const marker = join(r.base, 'fsmonitor-ran');
+    const fsm = join(r.base, 'fsm.sh');
+    writeFileSync(fsm, `#!/bin/sh\ntouch "${marker}"\n`, { mode: 0o755 });
+    g(evil, 'config', 'core.fsmonitor', fsm);
+
+    // 1. .git points outside project's worktrees/
+    const res1 = await wt.ensure(r.project, { root: r.root, beadId: 'bad-ptr' });
+    writeFileSync(join(res1.path, '.git'), `gitdir: ${join(evil, '.git')}\n`);
+    await assert.rejects(
+      () => wt.snapshot(r.project, { root: r.root, beadId: 'bad-ptr' }),
+      (e) => e instanceof WorktreeError,
+    );
+    assert.equal(existsSync(marker), false, 'fsmonitor in forged gitdir must never run');
+
+    // 2. .git points under worktrees/, but its commondir points to an attacker gitdir
+    const res2 = await wt.ensure(r.project, { root: r.root, beadId: 'bad-common' });
+    const rawPtr = readFileSync(join(res2.path, '.git'), 'utf8').match(/^gitdir:\s*(.+)$/m)[1].trim();
+    writeFileSync(join(rawPtr, 'commondir'), `${join(evil, '.git')}\n`);
+    await assert.rejects(
+      () => wt.snapshot(r.project, { root: r.root, beadId: 'bad-common' }),
+      (e) => e instanceof WorktreeError,
+    );
+    assert.equal(existsSync(marker), false, 'fsmonitor via forged commondir must never run');
+  } finally { r.cleanup(); }
+});
+
+test('snapshot ignores core.fsmonitor configured in a repo during dirty snapshot', async () => {
+  const r = assetRepo();
+  try {
+    const wt = createWorktrees();
+    const res = await wt.ensure(r.project, { root: r.root, beadId: 'fsm' });
+    const marker = join(r.base, 'fsmonitor-ran');
+    const fsm = join(r.base, 'fsm.sh');
+    writeFileSync(fsm, `#!/bin/sh\ntouch "${marker}"\n`, { mode: 0o755 });
+    g(r.main, 'config', 'core.fsmonitor', fsm);
+    const hookMarker = join(r.base, 'hook-ran');
+    const hookDir = join(r.base, 'evil-hooks');
+    mkdirSync(hookDir);
+    writeFileSync(join(hookDir, 'pre-commit'), `#!/bin/sh\ntouch "${hookMarker}"\n`, { mode: 0o755 });
+    g(r.main, 'config', 'core.hooksPath', hookDir);
+
+    writeFileSync(join(res.path, 'dirty.txt'), 'uncommitted\n');
+    const snap = await wt.snapshot(r.project, { root: r.root, beadId: 'fsm' });
+    assert.equal(snap.committed, true);
+    assert.ok(snap.sha);
+    assert.equal(existsSync(marker), false, 'core.fsmonitor must not execute during snapshot');
+    assert.equal(existsSync(hookMarker), false, 'core.hooksPath must not execute during snapshot');
+  } finally { r.cleanup(); }
 });
