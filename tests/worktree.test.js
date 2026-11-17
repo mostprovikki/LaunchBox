@@ -7,6 +7,7 @@ import { openDb, createProject as createProjectRow, getLease, setSetting } from 
 import { installRunHooks } from '../lib/run-profile.js';
 import { createBeads } from '../lib/beads.js';
 import { createProjects } from '../lib/projects.js';
+import { worktreesDir } from '../lib/paths.js';
 import { createWorktrees, worktreeName, branchFor, WorktreeError } from '../lib/worktree.js';
 
 // Every project here is as activation leaves it: with its trusted hooks copy,
@@ -328,10 +329,12 @@ test('the project\'s linkFromMain reaches ensure(): a missing asset abandons the
   assert.match(abandoned[0]?.reason ?? '', /missing in main checkout: \/repo\/\.venv/);
 });
 
-test('with no worktreeRoot configured the work falls back to the project path', async () => {
+test('with no worktreeRoot configured the work still runs in <data>/worktrees, never the project path', async () => {
   const { projects, project, starts } = pollerSetup({ worktreeRoot: null });
   await projects.pollProject(project.id);
-  assert.equal(starts[0].cwd, '/repo');
+  const expectedRoot = worktreesDir().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  assert.match(starts[0].cwd, new RegExp(`^${expectedRoot}/repo-[0-9a-f]{8}--sp-1$`));
+  assert.ok(!starts[0].cwd.startsWith('/repo'), 'never the primary checkout');
 });
 
 // --- reaping (mandatory once worktrees are per bead) -----------------------

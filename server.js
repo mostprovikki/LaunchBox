@@ -5,7 +5,7 @@ import { join, dirname, isAbsolute, resolve as resolvePath } from 'node:path';
 import { homedir } from 'node:os';
 import { createHash, randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { ensureDirs, dbPath, dataDir, legacyDataDir, explicitDataDir, PORT_BASE, env } from './lib/paths.js';
+import { ensureDirs, dbPath, dataDir, legacyDataDir, explicitDataDir, worktreesDir, PORT_BASE, env } from './lib/paths.js';
 import { legacyInstallBlocks } from './lib/startup-guard.js';
 import { ensureToken, tokenMatches } from './lib/token.js';
 import { createApproval, APPROVAL_CODES } from './lib/approval.js';
@@ -1032,7 +1032,7 @@ export function createApp({
   const projectRoots = () => String(getSetting(db, 'projectRoots', '') || '')
     .split(/[\n,]/).map((s) => s.trim()).filter(Boolean);
   const bdPathSetting = () => getSetting(db, 'bdPath', 'bd') || 'bd';
-  const worktreeRootSetting = () => getSetting(db, 'worktreeRoot', '') || null;
+  const worktreeRootSetting = () => getSetting(db, 'worktreeRoot', '') || worktreesDir();
   const beadsPollSec = () => Number(getSetting(db, 'beadsPollSec', BEADS_DEFAULT_POLL_SEC)) || BEADS_DEFAULT_POLL_SEC;
 
   // `~` is what a human types; every path we store is absolute so that
@@ -1168,10 +1168,15 @@ export function createApp({
     // Read before the approval so the prompt names the permission mode being
     // accepted; written only after it, so a denial leaves no partial state.
     const declared = state === 'active' ? await projects.readDeclaration(project.id) : null;
-    const mode = (declared ?? project.config)?.defaults?.permMode ?? 'default';
+    const cfg = declared ?? project.config ?? {};
+    const mode = cfg.defaults?.permMode ?? 'default';
+    const autoLabel = cfg.autoLabel || 'none';
+    const cwd = cfg.cwd ?? '.';
+    const gates = cfg.gates ?? 'none';
+    const linked = (Array.isArray(cfg.linkFromMain) ? cfg.linkFromMain : []).join(', ') || 'none';
     if (state === 'active' && !await approve(req, res, {
       action: 'project.activate',
-      detail: `activate the project “${project.name}” so it can run agents unattended in ${project.path} (permission mode: ${mode})`,
+      detail: `activate the project “${project.name}” so it can run agents unattended in ${project.path} (permission mode: ${mode}; label: ${autoLabel}; cwd: ${cwd}; gates: ${gates}; linked from main: ${linked})`,
       grace: false,
     })) return;
     // Activation adopts the declaration as it is now, unpinned: this approval is
@@ -2131,7 +2136,7 @@ export function createApp({
       projectRoots: getSetting(db, 'projectRoots', ''),
       beadsPollSec: beadsPollSec(),
       bdPath: bdPathSetting(),
-      worktreeRoot: getSetting(db, 'worktreeRoot', ''),
+      worktreeRoot: worktreeRootSetting(),
       // How far apart a burst spaces its attempts. It is a floor, not a target:
       // spacing is what stops a burst spending its whole slice in three minutes,
       // and it keeps attempts far enough apart that the usage reading driving the
@@ -2240,13 +2245,6 @@ export function createApp({
       }
     }
     // Task sources (M4a).
-    if ('beadsPollSec' in b) {
-      const n = Number(b.beadsPollSec);
-      if (!Number.isFinite(n) || n < BEADS_POLL_FLOOR_SEC || n > 3600) {
-        return res.status(400).json({ errors: [`beadsPollSec must be ${BEADS_POLL_FLOOR_SEC}-3600`] });
-      }
-      setSetting(db, 'beadsPollSec', Math.round(n));
-    }
     // worktreeRoot is VALIDATED BEFORE anything in this group is written. It used
     // to be checked last, which meant a rejected save had already persisted the new
     // poll interval and then returned before re-arming the poller. Worse: the form
@@ -2259,12 +2257,16 @@ export function createApp({
       // Expanded for the same reason as projectRoots, and additionally because
       // `git worktree add` would happily create a directory called `~` in the cwd.
       worktreeRoot = expandPath(b.worktreeRoot);
+      if (!worktreeRoot) {
+        return res.status(400).json({
+          errors: [`worktreeRoot cannot be empty — bead runs always use a worktree (default: ${worktreesDir()})`],
+        });
+      }
       // The spike measured this: a worktree created inside the primary checkout
       // shows up as `?? .worktrees/` in the human's `git status` — littering the
       // very checkout the worktree exists to keep clean. Cheap to catch here for
       // any repo we already know about.
-      const inside = worktreeRoot
-        && listProjects(db).find((p) => worktreeRoot === p.path || worktreeRoot.startsWith(p.path + '/'));
+      const inside = listProjects(db).find((p) => worktreeRoot === p.path || worktreeRoot.startsWith(p.path + '/'));
       // Already-stored values are grandfathered: rejecting a value the user is not
       // changing would wedge every future save behind an error about a field they
       // did not touch.
@@ -2274,6 +2276,13 @@ export function createApp({
             + 'so the worktree would show up as untracked noise in that repo\'s git status'],
         });
       }
+    }
+    if ('beadsPollSec' in b) {
+      const n = Number(b.beadsPollSec);
+      if (!Number.isFinite(n) || n < BEADS_POLL_FLOOR_SEC || n > 3600) {
+        return res.status(400).json({ errors: [`beadsPollSec must be ${BEADS_POLL_FLOOR_SEC}-3600`] });
+      }
+      setSetting(db, 'beadsPollSec', Math.round(n));
     }
     // Stored expanded and absolute. `~/dev` is what a human types (and what the
     // field suggests), but discovery hands these straight to readdir, which would

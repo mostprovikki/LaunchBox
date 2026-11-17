@@ -4,7 +4,7 @@ import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { request as httpRequest } from 'node:http';
 import { tmpData, tmpDir, jobPayload, fakeSpawn, fakeBd, bdReadyRow, sleep, extensions } from './helpers.js';
-import { ensureDirs } from '../lib/paths.js';
+import { ensureDirs, worktreesDir } from '../lib/paths.js';
 import { ensureToken } from '../lib/token.js';
 import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
@@ -460,13 +460,13 @@ test('schedule preview + settings round-trip (per-extension)', async (t) => {
     usageWarnPct: 75,
     usageCritPct: 85,
     awakeResetLeadMin: 20,
-    // Task sources (M4a). All four ship empty/unpinned: no roots means discovery
-    // has nowhere to look, and no worktreeRoot means work runs in the repo itself
-    // — both are deliberate defaults a human has to opt out of.
+    // Task sources (M4a, tightened in claude-scheduler-3xc.4). projectRoots
+    // ships empty so discovery looks nowhere unasked; worktreeRoot defaults to
+    // <data>/worktrees so bead runs never touch the primary checkout.
     projectRoots: '',
     beadsPollSec: 60,
     bdPath: 'bd',
-    worktreeRoot: '',
+    worktreeRoot: worktreesDir(),
     // A burst's attempt spacing (M4). A floor rather than a target: it stops a
     // burst spending its whole slice in three minutes, and keeps attempts far
     // enough apart that the reading driving the ceiling has refreshed between them.
@@ -1662,7 +1662,12 @@ test('DELETE clears the bead job rows it materialised rather than orphaning them
   // The real claude extension builds this run, so it needs what production
   // has: a git identity and common dir, and the hooks activation copied.
   const p = await bootWithProjects({
-    worktrees: { identity: async () => ({ name: null, email: null, leakCheckEmail: null }), commonDir: async () => '/repo/.git' },
+    worktrees: {
+      ensure: async (pr, { root, beadId }) => ({ path: join(root, `${pr.name}--${beadId}`), created: true }),
+      remove: async () => ({ removed: true }),
+      identity: async () => ({ name: null, email: null, leakCheckEmail: null }),
+      commonDir: async () => '/repo/.git',
+    },
     handlers: {
       ready: { stdout: JSON.stringify([bdReadyRow({ id: 'sp-1', labels: ['unattended'] })]) },
       show: { stdout: JSON.stringify([bdReadyRow({ id: 'sp-1', labels: ['unattended'] })]) },
@@ -1753,6 +1758,26 @@ test('settings: task-source keys round-trip and reject a worktreeRoot inside a r
   assert.equal(r.status, 400);
   assert.match(r.body.errors.join(' '), /outside every registered repo/);
   assert.equal((await req(p.base(), 'GET', '/api/settings')).body.worktreeRoot, '/tmp/cs-worktrees');
+});
+
+test('clearing worktreeRoot is refused and writes nothing', async (t) => {
+  const p = await bootWithProjects();
+  t.after(() => p.close());
+
+  // Refused when no explicit setting has been stored yet.
+  let r = await req(p.base(), 'PUT', '/api/settings', { worktreeRoot: '' });
+  assert.equal(r.status, 400);
+  assert.equal(getSetting(p.db, 'worktreeRoot', null), null, 'writes nothing on refusal');
+
+  // Refused once a custom worktreeRoot is stored, leaving the stored value intact.
+  r = await req(p.base(), 'PUT', '/api/settings', { worktreeRoot: '/tmp/cs-worktrees' });
+  assert.equal(r.status, 200);
+  for (const empty of ['', '   ', null]) {
+    r = await req(p.base(), 'PUT', '/api/settings', { worktreeRoot: empty });
+    assert.equal(r.status, 400, JSON.stringify(empty));
+    assert.equal((await req(p.base(), 'GET', '/api/settings')).body.worktreeRoot, '/tmp/cs-worktrees');
+    assert.equal(getSetting(p.db, 'worktreeRoot', null), '/tmp/cs-worktrees');
+  }
 });
 
 // ---------------- local-only guards (M5 §5.6)
@@ -1975,7 +2000,9 @@ test('a denied re-activation adopts nothing, and the prompt names the mode being
   t.after(() => server.close());
   const narrow = { autoLabel: 'unattended', defaults: { permMode: 'acceptEdits' } };
   const proj = createProject(db, { name: 'repo', path: '/repo', state: 'paused', config: narrow });
-  projects.readDeclaration = async () => ({ autoLabel: 'unattended', defaults: { permMode: 'auto' } });
+  projects.readDeclaration = async () => ({
+    autoLabel: 'nightly', cwd: 'pkg', gates: 'npm test', linkFromMain: ['.venv'], defaults: { permMode: 'auto' },
+  });
 
   const r = await req(base(), 'PUT', `/api/projects/${proj.id}`, { state: 'active' });
   assert.equal(r.status, 403);
@@ -1983,6 +2010,7 @@ test('a denied re-activation adopts nothing, and the prompt names the mode being
   assert.equal(after.config.defaults.permMode, 'acceptEdits', 'the widening lands only once the human approves');
   assert.equal(after.state, 'paused');
   assert.match(approval.asked[0].detail, /permission mode: auto/, 'the human is told what they are accepting');
+  assert.match(approval.asked[0].detail, /label: nightly; cwd: pkg; gates: npm test; linked from main: \.venv/);
 });
 
 test('creating a job is gated, and a denial writes nothing', async (t) => {

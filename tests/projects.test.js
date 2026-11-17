@@ -7,7 +7,7 @@ import { EventEmitter } from 'node:events';
 import { tmpData, tmpDir, fakeBd, bdReadyRow } from './helpers.js';
 import { openDb, createProject as createProjectRow, getProject, updateProject, listProjects, getLease, listJobs, acquireLease, getRunUsage, recordRunUsage, avgDeltaForJob, setSetting, getRun, BEAD_OUTCOMES } from '../lib/db.js';
 import { createBeads } from '../lib/beads.js';
-import { createProjects, parseProjectConfig, rejectedConfig, completionMarker, beadPrompt, pinPermMode } from '../lib/projects.js';
+import { createProjects, parseProjectConfig, rejectedConfig, completionMarker, beadPrompt, pinPermMode, pinDeclaration, PINNED_FIELDS } from '../lib/projects.js';
 
 // Every project here is as activation leaves it: with its trusted hooks copy,
 // which the poller requires before it starts a bead (claude-scheduler-3xc.2).
@@ -292,25 +292,26 @@ test('re-discovery refreshes the declaration but never resurrects state', async 
   assert.equal(after.config.autoLabel, 'changed-label', 'but the declaration is refreshed');
 });
 
-test('re-discovery cannot widen an active project\'s permMode — it pins like the poller', async () => {
+test('re-discovery cannot widen permMode or change pinned fields on an active project — it pins like the poller', async () => {
   // The same escalation as the poller's, by the other door: discovery re-reads
   // every declaration under projectRoots and used to store it whole, whatever
   // the project's state.
   const db = freshDb();
-  const stored = { ...CONFIG, defaults: { ...CONFIG.defaults, permMode: 'acceptEdits' } };
-  const p = createProject(db, { name: 'repo', path: '/roots/repoA', state: 'active', config: stored });
+  const storedCfg = { ...CONFIG, defaults: { ...CONFIG.defaults, permMode: 'acceptEdits' } };
+  const p = createProject(db, { name: 'repo', path: '/roots/repoA', state: 'active', config: storedCfg });
   const projects = createProjects({
     db, beads: createBeads({ execFileFn: fakeBd() }), runner: fakeRunner(),
     fsx: {
       readdir: async () => [{ name: 'repoA', isDirectory: () => true }],
-      readFile: async () => JSON.stringify({ autoLabel: 'changed-label', defaults: { permMode: 'auto' } }),
+      readFile: async () => JSON.stringify({ autoLabel: 'changed-label', maxConcurrent: 3, defaults: { permMode: 'auto' } }),
     },
   });
 
   await projects.discover({ roots: ['/roots'] });
   const after = getProject(db, p.id);
   assert.equal(after.config.defaults.permMode, 'acceptEdits', 'the approved mode is kept');
-  assert.equal(after.config.autoLabel, 'changed-label', 'the rest of the declaration is still refreshed');
+  assert.equal(after.config.autoLabel, 'unattended', 'autoLabel is pinned on an active project too');
+  assert.equal(after.config.maxConcurrent, 3, 'unpinned fields are still refreshed');
   assert.match(projects.warningsFor(p.id).join(' '), /was activated with "acceptEdits"/, 'a refusal is never silent');
 });
 
@@ -1541,18 +1542,21 @@ test('a run that is already finished when start() returns does not leak a lease'
   assert.equal(getLease(db, project.id, 'sp-1').state, 'released');
 });
 
-test('the declaration is re-read from disk each poll, so a fixed typo takes effect', async () => {
+test('the declaration is re-read from disk each poll, so a fixed unpinned typo takes effect', async () => {
   const db = freshDb();
   const bd = fakeBd({
     '--version': { stdout: 'bd version 1.1.0 (Homebrew)' },
     where: { stdout: JSON.stringify({ path: '/repo/.beads', database_path: '/repo/.beads/db' }) },
     ready: { stdout: '[]' },
   });
-  // Registered by hand with no autoLabel; the file on disk has since been fixed.
-  const project = createProject(db, { name: 'repo', path: '/repo', state: 'active', config: { enabled: true } });
+  // Registered with a typo in an unpinned field (`defaults.model`); the file on disk has since been fixed.
+  const project = createProject(db, {
+    name: 'repo', path: '/repo', state: 'active',
+    config: stored({ autoLabel: 'unattended', defaults: { model: 'bad model' } }),
+  });
   const projects = createProjects({
     db, beads: createBeads({ execFileFn: bd }), runner: fakeRunner({ db }),
-    fsx: { readdir: async () => [], readFile: async () => JSON.stringify({ autoLabel: 'unattended' }) },
+    fsx: { readdir: async () => [], readFile: async () => JSON.stringify({ autoLabel: 'unattended', defaults: { model: 'haiku' } }) },
   });
 
   const r = await projects.pollProject(project.id);
@@ -1560,7 +1564,19 @@ test('the declaration is re-read from disk each poll, so a fixed typo takes effe
   // Only discover() used to re-read the file, and discovery only walks
   // projectRoots — so a hand-registered repo could never be repaired.
   assert.equal(r.ok, true);
-  assert.equal(getProject(db, project.id).config.autoLabel, 'unattended');
+  assert.equal(getProject(db, project.id).config.defaults.model, 'haiku');
+});
+
+test('an active project with no stored autoLabel cannot adopt one from disk without re-activation', async () => {
+  const { db, projects, project } = setup({
+    config: { enabled: true },
+    fsx: { readdir: async () => [], readFile: async () => JSON.stringify({ autoLabel: 'unattended' }) },
+    bdHandlers: { ready: { stdout: '[]' } },
+  });
+  const r = await projects.pollProject(project.id);
+  assert.equal(r.ok, false);
+  assert.equal(getProject(db, project.id).config.autoLabel, undefined);
+  assert.match(projects.warningsFor(project.id).join(' '), /autoLabel/);
 });
 
 // Inverted deliberately in M4. This used to assert the clamp: with one worktree
@@ -1627,15 +1643,17 @@ test('an active project cannot widen permMode by editing its own .scheduler.json
   assert.equal(narrowed.refused, false);
   assert.equal(narrowed.config.defaults.permMode, 'default');
 
-  // Everything else in the file is still adopted — owning its own label and
-  // concurrency is the point of the file.
+  // Pinned fields (autoLabel, cwd, gates, linkFromMain) and widened permMode
+  // are refused; unpinned fields (maxConcurrent, model) are still adopted.
   const relabelled = pinPermMode(active, stored, {
     autoLabel: 'nightly', maxConcurrent: 3, defaults: { permMode: 'auto', model: 'haiku' },
   });
-  assert.equal(relabelled.config.autoLabel, 'nightly');
+  assert.equal(relabelled.refused, true);
+  assert.ok(relabelled.fields.includes('autoLabel'));
+  assert.equal(relabelled.config.autoLabel, 'unattended');
   assert.equal(relabelled.config.maxConcurrent, 3);
   assert.equal(relabelled.config.defaults.model, 'haiku');
-  assert.equal(relabelled.config.defaults.permMode, 'acceptEdits', 'only permMode is pinned');
+  assert.equal(relabelled.config.defaults.permMode, 'acceptEdits');
 
   // A pending project has no approval to protect yet; activation freezes it.
   const pending = pinPermMode({ state: 'pending' }, stored, { defaults: { permMode: 'auto' } });
@@ -1830,4 +1848,73 @@ test('a valid nested cwd inside a worktree launches (whether or not the subdir e
     assert.equal(r.started.length, 1, `should start for ${sub}`);
     assert.equal(runner.starts[0].job.cwd, join(wt, sub));
   }
+});
+
+// --- declaration pinning & mandatory worktree (claude-scheduler-3xc.4) ---
+
+test('an active project cannot change autoLabel, cwd, gates or linkFromMain from its own file', () => {
+  const stored = { autoLabel: 'unattended', cwd: '.', gates: 'npm test', linkFromMain: [], defaults: { permMode: 'acceptEdits' } };
+  const r = pinDeclaration({ state: 'active' }, stored, { ...stored, autoLabel: 'bug', gates: 'true', cwd: 'x', linkFromMain: ['.venv'] });
+  assert.equal(r.refused, true);
+  assert.deepEqual(r.fields.sort(), ['autoLabel', 'cwd', 'gates', 'linkFromMain']);
+  assert.equal(r.config.autoLabel, 'unattended');
+  assert.equal(r.config.gates, 'npm test');
+  assert.equal(r.config.cwd, '.');
+  assert.deepEqual(r.config.linkFromMain, []);
+  assert.deepEqual(PINNED_FIELDS, ['autoLabel', 'cwd', 'gates', 'linkFromMain']);
+});
+
+test('an unchanged declaration on an active project is adopted with no refusal', () => {
+  const stored = { autoLabel: 'unattended', cwd: '.', gates: null, linkFromMain: [], defaults: { permMode: 'auto' } };
+  assert.equal(pinDeclaration({ state: 'active' }, stored, JSON.parse(JSON.stringify(stored))).refused, false);
+});
+
+test('pollProject pins cwd/gates/linkFromMain/autoLabel on disk and adoptDeclaration clears the refusal warning', async () => {
+  const storedCfg = parseProjectConfig({
+    autoLabel: 'unattended', cwd: 'pkg', gates: 'npm test', linkFromMain: ['.venv'], defaults: { permMode: 'acceptEdits' },
+  }).config;
+  const diskDecl = {
+    autoLabel: 'bug', cwd: '.', gates: 'true', linkFromMain: ['evil'], defaults: { permMode: 'auto' },
+  };
+  const { db, projects, project } = setup({
+    config: storedCfg,
+    fsx: { readdir: async () => [], readFile: async () => JSON.stringify(diskDecl) },
+    bdHandlers: { ready: { stdout: '[]' } },
+  });
+  await projects.pollProject(project.id);
+  const after = getProject(db, project.id);
+  assert.equal(after.config.autoLabel, 'unattended');
+  assert.equal(after.config.cwd, 'pkg');
+  assert.equal(after.config.gates, 'npm test');
+  assert.deepEqual(after.config.linkFromMain, ['.venv']);
+  assert.equal(after.config.defaults.permMode, 'acceptEdits');
+  assert.equal(projects.warningsFor(project.id).length, 1);
+
+  projects.adoptDeclaration(project.id, parseProjectConfig(diskDecl).config);
+  assert.deepEqual(projects.warningsFor(project.id), []);
+});
+
+test('with no worktreeRoot setting a bead runs in <data>/worktrees, never the primary checkout', async () => {
+  const roots = [];
+  const reapRoots = [];
+  const worktrees = {
+    ensure: async (p, { root, beadId }) => { roots.push(root); return { path: join(root, `repo--${beadId}`), created: true }; },
+    remove: async (p, { root }) => { reapRoots.push(root); return { removed: true }; },
+  };
+  const { projects, project, runner } = setup({
+    worktrees,
+    bdHandlers: {
+      ready: { stdout: JSON.stringify([bdReadyRow({ id: 'sp-1', labels: ['unattended'] })]) },
+      show: { stdout: JSON.stringify([bdReadyRow({ id: 'sp-1', labels: ['unattended'] })]) },
+      update: { stdout: JSON.stringify([bdReadyRow({ id: 'sp-1' })]) },
+    },
+  });
+  await projects.pollProject(project.id);
+  assert.deepEqual(roots, [join(process.env.CS_DATA, 'worktrees')]);
+  assert.equal(runner.starts[0].job.cwd, join(process.env.CS_DATA, 'worktrees', 'repo--sp-1'), 'never /repo');
+
+  const finished = new Promise((r) => projects.events.once('finished', r));
+  runner.finish('run-1', 'fail');
+  await finished;
+  assert.deepEqual(reapRoots, [join(process.env.CS_DATA, 'worktrees')]);
 });
