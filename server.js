@@ -2155,43 +2155,22 @@ export function createApp({
     });
   });
 
-  app.put('/api/settings', async (req, res) => {
-    // The bypass the spec calls out: these settings name executables, so
-    // repointing one makes every existing job run an attacker's binary — no job
-    // created, no other gate touched. Checked before any key is written, so a
-    // refusal cannot leave the config half-applied.
-    //
-    // ⚠️ It must consider BOTH shapes this route accepts. The first version of
-    // this gate only looked at a top-level `req.body.claudePath`, which NOTHING
-    // ever writes: `claudePath` is declared by the claude extension, so the real
-    // write path is `{extensions:{claude:{claudePath}}}` (see the 'extensions'
-    // block below). Measured: the extension-shaped request changed claudePath to
-    // /tmp/evil with zero prompts, while the top-level shape prompted and then
-    // wrote nothing — a gate that was pure theatre, and worse than none, because
-    // it also trained the user to approve a meaningless dialog.
-    for (const change of executableChanges(db, extensions, req.body)) {
-      if (!await approve(req, res, {
-        action: 'settings.executable',
-        detail: `change which ${change.label} program your scheduled work runs, from `
-          + `\u201c${change.current}\u201d to \u201c${change.next}\u201d`,
-        grace: false,
-      })) return;
-    }
-    const b = req.body || {};
+  function planSettingsWrites(b) {
+    const writes = new Map();
     // Usage keys are core, not per-extension: M2's guard and M4's planner read
     // the same numbers, so they can't belong to any one job type.
     if ('usagePollSec' in b) {
       const n = Number(b.usagePollSec);
       if (!Number.isFinite(n) || n < POLL_FLOOR_SEC || n > 3600) {
-        return res.status(400).json({ errors: [`usagePollSec must be ${POLL_FLOOR_SEC}-3600`] });
+        return { error: { errors: [`usagePollSec must be ${POLL_FLOOR_SEC}-3600`] } };
       }
-      setSetting(db, 'usagePollSec', Math.round(n));
+      writes.set('usagePollSec', Math.round(n));
     }
     if ('usageShow' in b) {
       if (!USAGE_SHOW_MODES.includes(b.usageShow)) {
-        return res.status(400).json({ errors: [`usageShow must be one of ${USAGE_SHOW_MODES.join('|')}`] });
+        return { error: { errors: [`usageShow must be one of ${USAGE_SHOW_MODES.join('|')}`] } };
       }
-      setSetting(db, 'usageShow', b.usageShow);
+      writes.set('usageShow', b.usageShow);
     }
     // The two display thresholds are validated as a *pair*, and neither is written
     // until both pass. Two reasons, both learned here:
@@ -2208,13 +2187,13 @@ export function createApp({
         usageCritPct: 'usageCritPct' in b ? Number(b.usageCritPct) : usageCritPct(),
       };
       for (const [key, n] of Object.entries(pair)) {
-        if (!Number.isFinite(n) || n < 1 || n > 99) return res.status(400).json({ errors: [`${key} must be 1-99`] });
+        if (!Number.isFinite(n) || n < 1 || n > 99) return { error: { errors: [`${key} must be 1-99`] } };
       }
       if (Math.round(pair.usageCritPct) <= Math.round(pair.usageWarnPct)) {
-        return res.status(400).json({ errors: ['usageCritPct must be above usageWarnPct'] });
+        return { error: { errors: ['usageCritPct must be above usageWarnPct'] } };
       }
       for (const key of ['usageWarnPct', 'usageCritPct']) {
-        if (key in b) setSetting(db, key, Math.round(pair[key]));
+        if (key in b) writes.set(key, Math.round(pair[key]));
       }
     }
     // Budget guard keys — core for the same reason the usage keys are: the guard,
@@ -2222,45 +2201,34 @@ export function createApp({
     for (const [key, min, max] of [['reserveFiveHourPct', 1, 100], ['reserveWeeklyPct', 1, 100], ['awakeResetLeadMin', 0, 240], ['burstMinGapMin', 1, 240]]) {
       if (!(key in b)) continue;
       const n = Number(b[key]);
-      if (!Number.isFinite(n) || n < min || n > max) return res.status(400).json({ errors: [`${key} must be ${min}-${max}`] });
-      setSetting(db, key, Math.round(n));
+      if (!Number.isFinite(n) || n < min || n > max) return { error: { errors: [`${key} must be ${min}-${max}`] } };
+      writes.set(key, Math.round(n));
     }
     for (const key of ['budgetGuard', 'pauseOnWarning']) {
-      if (key in b) setSetting(db, key, b[key] ? 1 : 0);
-    }
-    // A new interval takes effect now rather than after the old one elapses —
-    // otherwise lowering it from an hour means waiting an hour to find out.
-    if ('usagePollSec' in b && usage?.status().running) {
-      usage.stop();
-      usage.start({ immediate: false });
+      if (key in b) writes.set(key, b[key] ? 1 : 0);
     }
     if ('extensions' in b) {
       for (const [extId, values] of Object.entries(b.extensions || {})) {
         const ext = extensions.get(extId);
-        if (!ext?.settings?.length) return res.status(400).json({ error: `unknown extension: ${extId}` });
+        if (!ext?.settings?.length) return { error: { error: `unknown extension: ${extId}` } };
+        if (!values || typeof values !== 'object' || Array.isArray(values)) {
+          return { error: { errors: [`invalid settings for extension: ${extId}`] } };
+        }
         const specs = ext.settings.filter((s) => s.key in values);
         const { params, errors } = validateFields(specs, values);
-        if (errors.length) return res.status(400).json({ errors });
-        for (const s of specs) setSetting(db, s.key, params[s.key]);
+        if (errors.length) return { error: { errors } };
+        for (const s of specs) writes.set(s.key, params[s.key]);
       }
     }
     // Task sources (M4a).
-    // worktreeRoot is VALIDATED BEFORE anything in this group is written. It used
-    // to be checked last, which meant a rejected save had already persisted the new
-    // poll interval and then returned before re-arming the poller. Worse: the form
-    // submits all four fields every time and this check runs against currently
-    // registered projects, so registering a repo that happens to contain the
-    // existing worktreeRoot made *every* settings save fail — usage, pause, budget
-    // and all — with an error message about worktrees.
-    let worktreeRoot = null;
     if ('worktreeRoot' in b) {
       // Expanded for the same reason as projectRoots, and additionally because
       // `git worktree add` would happily create a directory called `~` in the cwd.
-      worktreeRoot = expandPath(b.worktreeRoot);
+      const worktreeRoot = expandPath(b.worktreeRoot);
       if (!worktreeRoot) {
-        return res.status(400).json({
-          errors: [`worktreeRoot cannot be empty — bead runs always use a worktree (default: ${worktreesDir()})`],
-        });
+        return {
+          error: { errors: [`worktreeRoot cannot be empty — bead runs always use a worktree (default: ${worktreesDir()})`] },
+        };
       }
       // The spike measured this: a worktree created inside the primary checkout
       // shows up as `?? .worktrees/` in the human's `git status` — littering the
@@ -2271,56 +2239,95 @@ export function createApp({
       // changing would wedge every future save behind an error about a field they
       // did not touch.
       if (inside && worktreeRoot !== (getSetting(db, 'worktreeRoot', '') || null)) {
-        return res.status(400).json({
-          errors: [`worktreeRoot must live outside every registered repo — ${worktreeRoot} is inside ${inside.path}, `
-            + 'so the worktree would show up as untracked noise in that repo\'s git status'],
-        });
+        return {
+          error: {
+            errors: [`worktreeRoot must live outside every registered repo — ${worktreeRoot} is inside ${inside.path}, `
+              + 'so the worktree would show up as untracked noise in that repo\'s git status'],
+          },
+        };
       }
+      writes.set('worktreeRoot', worktreeRoot);
     }
     if ('beadsPollSec' in b) {
       const n = Number(b.beadsPollSec);
       if (!Number.isFinite(n) || n < BEADS_POLL_FLOOR_SEC || n > 3600) {
-        return res.status(400).json({ errors: [`beadsPollSec must be ${BEADS_POLL_FLOOR_SEC}-3600`] });
+        return { error: { errors: [`beadsPollSec must be ${BEADS_POLL_FLOOR_SEC}-3600`] } };
       }
-      setSetting(db, 'beadsPollSec', Math.round(n));
+      writes.set('beadsPollSec', Math.round(n));
     }
     // Stored expanded and absolute. `~/dev` is what a human types (and what the
     // field suggests), but discovery hands these straight to readdir, which would
     // look for a directory literally named `~` and find nothing — and discovery
     // treats an absent root as "not an error", so the failure would be silent.
     if ('projectRoots' in b) {
-      setSetting(db, 'projectRoots', String(b.projectRoots ?? '')
+      writes.set('projectRoots', String(b.projectRoots ?? '')
         .split(/[\n,]/).map((s) => expandPath(s)).filter(Boolean).join('\n'));
     }
+    let bdPathChanged = false;
     if ('bdPath' in b) {
       const p = String(b.bdPath ?? '').trim() || 'bd';
-      // A different binary may be a different version, and the adapter caches the
-      // answer for the daemon's life — so forget it, or the mismatch banner would
-      // keep reporting the binary we used to be pointed at.
-      if (p !== bdPathSetting()) beads?.resetVersion();
-      setSetting(db, 'bdPath', p);
+      bdPathChanged = p !== bdPathSetting();
+      writes.set('bdPath', p);
     }
-    if (worktreeRoot !== null) setSetting(db, 'worktreeRoot', worktreeRoot);
-    if ('beadsPollSec' in b) projects?.restart();
     // How long a run gets to wind down before the ladder escalates to SIGTERM.
     if ('softGraceMs' in b) {
       const n = Number(b.softGraceMs);
       if (!Number.isFinite(n) || n < 1000 || n > 600_000) {
-        return res.status(400).json({ errors: ['softGraceMs must be 1000-600000'] });
+        return { error: { errors: ['softGraceMs must be 1000-600000'] } };
       }
-      setSetting(db, 'softGraceMs', Math.round(n));
+      writes.set('softGraceMs', Math.round(n));
     }
+    if ('paused' in b && !pause) writes.set('paused', b.paused ? '1' : '0');
+    return { writes, bdPathChanged };
+  }
+
+  app.put('/api/settings', async (req, res) => {
+    // Ordered validate -> approve -> write -> side-effects: every field is
+    // checked before any Touch ID prompt fires or any SQLite key is persisted,
+    // so a multi-field form save (or invalid executable change) leaves no
+    // partial state behind.
+    const b = req.body && typeof req.body === 'object' ? req.body : {};
+    const plan = planSettingsWrites(b);
+    if (plan.error) return res.status(400).json(plan.error);
+
+    // The bypass the spec calls out: these settings name executables, so
+    // repointing one makes every existing job run an attacker's binary — no job
+    // created, no other gate touched. Checked after validation and before any
+    // write, so a refusal cannot leave the config half-applied.
+    //
+    // ⚠️ It must consider BOTH shapes this route accepts. The first version of
+    // this gate only looked at a top-level `req.body.claudePath`, which NOTHING
+    // ever writes: `claudePath` is declared by the claude extension, so the real
+    // write path is `{extensions:{claude:{claudePath}}}`.
+    for (const change of executableChanges(db, extensions, b)) {
+      if (!await approve(req, res, {
+        action: 'settings.executable',
+        detail: `change which ${change.label} program your scheduled work runs, from `
+          + `\u201c${change.current}\u201d to \u201c${change.next}\u201d`,
+        grace: false,
+      })) return;
+    }
+
+    for (const [key, value] of plan.writes) setSetting(db, key, value);
+
+    // A new interval takes effect now rather than after the old one elapses —
+    // otherwise lowering it from an hour means waiting an hour to find out.
+    if ('usagePollSec' in b && usage?.status().running) {
+      usage.stop();
+      usage.start({ immediate: false });
+    }
+    // A different binary may be a different version, and the adapter caches the
+    // answer for the daemon's life — so forget it, or the mismatch banner would
+    // keep reporting the binary we used to be pointed at.
+    if (plan.bdPathChanged) beads?.resetVersion();
+    if ('beadsPollSec' in b) projects?.restart();
     // The v1 alias, kept working: `paused: true` means what it always meant, which
     // is `hold`. Routed through the controller so both keys stay in step.
-    if ('paused' in b) {
+    if ('paused' in b && pause) {
       const wanted = b.paused ? 'hold' : 'off';
       // Don't demote a stronger mode: PUT {paused:true} while soft/hard is active
       // would otherwise quietly weaken the pause.
-      if (pause) {
-        if (!(b.paused && pause.mode() !== 'off')) pause.set({ mode: wanted });
-      } else {
-        setSetting(db, 'paused', b.paused ? '1' : '0');
-      }
+      if (!(b.paused && pause.mode() !== 'off')) pause.set({ mode: wanted });
     }
     awake?.refresh();
     res.json({ ok: true });

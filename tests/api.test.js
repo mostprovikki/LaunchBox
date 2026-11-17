@@ -1780,6 +1780,85 @@ test('clearing worktreeRoot is refused and writes nothing', async (t) => {
   }
 });
 
+test('PUT /api/settings validates every section before prompting or writing anything', async (t) => {
+  const { server, base, approval, db, projects } = await bootGated({ ok: true });
+  t.after(() => server.close());
+  let restarted = 0;
+  projects.restart = () => { restarted++; };
+
+  // Seed baseline values so we can verify zero partial writes across all sections.
+  setSetting(db, 'worktreeRoot', '/tmp/wt-keep');
+  setSetting(db, 'usagePollSec', 180);
+  setSetting(db, 'beadsPollSec', 60);
+  setSetting(db, 'bdPath', 'bd');
+  setSetting(db, 'softGraceMs', 120_000);
+  setSetting(db, 'maxConcurrent', 2);
+
+  // Case 1: invalid empty worktreeRoot alongside valid earlier settings (no executable change).
+  let r = await req(base(), 'PUT', '/api/settings', {
+    usagePollSec: 300,
+    usageShow: 'compact',
+    usageWarnPct: 70,
+    usageCritPct: 90,
+    reserveFiveHourPct: 70,
+    budgetGuard: false,
+    extensions: { claude: { maxConcurrent: 4 } },
+    beadsPollSec: 120,
+    projectRoots: '/tmp/r',
+    worktreeRoot: '',
+    softGraceMs: 45_000,
+    paused: false,
+  });
+  assert.equal(r.status, 400);
+  assert.equal(approval.asked.length, 0);
+  assert.equal(restarted, 0);
+  assert.equal(getSetting(db, 'usagePollSec', null), '180');
+  assert.equal(getSetting(db, 'usageShow', null), null);
+  assert.equal(getSetting(db, 'usageWarnPct', null), null);
+  assert.equal(getSetting(db, 'reserveFiveHourPct', null), null);
+  assert.equal(getSetting(db, 'budgetGuard', null), null);
+  assert.equal(getSetting(db, 'maxConcurrent', null), '2');
+  assert.equal(getSetting(db, 'beadsPollSec', null), '60');
+  assert.equal(getSetting(db, 'projectRoots', null), null);
+  assert.equal(getSetting(db, 'worktreeRoot', null), '/tmp/wt-keep');
+  assert.equal(getSetting(db, 'softGraceMs', null), '120000');
+  assert.equal(getSetting(db, 'pauseMode', 'hold'), 'hold');
+
+  // Case 2: invalid empty worktreeRoot alongside executable change — must fail before approve().
+  r = await req(base(), 'PUT', '/api/settings', {
+    usagePollSec: 300,
+    extensions: { claude: { maxConcurrent: 4 } },
+    beadsPollSec: 120,
+    bdPath: '/other/bd',
+    worktreeRoot: '',
+  });
+  assert.equal(r.status, 400);
+  assert.equal(approval.asked.length, 0, 'invalid request must fail before prompting for executable approval');
+  assert.equal(restarted, 0);
+  assert.equal(getSetting(db, 'usagePollSec', null), '180');
+  assert.equal(getSetting(db, 'maxConcurrent', null), '2');
+  assert.equal(getSetting(db, 'beadsPollSec', null), '60');
+  assert.equal(getSetting(db, 'bdPath', null), 'bd');
+  assert.equal(getSetting(db, 'worktreeRoot', null), '/tmp/wt-keep');
+
+  // Case 3: trailing softGraceMs out of range alongside valid Task-sources + executable change.
+  r = await req(base(), 'PUT', '/api/settings', {
+    beadsPollSec: 120,
+    projectRoots: '/tmp/r',
+    bdPath: '/other/bd',
+    worktreeRoot: '/tmp/wt-new',
+    softGraceMs: 500,
+  });
+  assert.equal(r.status, 400);
+  assert.equal(approval.asked.length, 0, 'trailing validation failure must still run before approval');
+  assert.equal(restarted, 0);
+  assert.equal(getSetting(db, 'beadsPollSec', null), '60');
+  assert.equal(getSetting(db, 'projectRoots', null), null);
+  assert.equal(getSetting(db, 'bdPath', null), 'bd');
+  assert.equal(getSetting(db, 'worktreeRoot', null), '/tmp/wt-keep');
+  assert.equal(getSetting(db, 'softGraceMs', null), '120000');
+});
+
 // ---------------- local-only guards (M5 §5.6)
 //
 // These exist because the hole was *exploited*, not imagined: against a dev
