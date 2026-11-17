@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
-import { existsSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { existsSync, mkdirSync, symlinkSync } from 'node:fs';
 import { runHooksDir, installRunHooks } from '../lib/run-profile.js';
 import { EventEmitter } from 'node:events';
-import { tmpData, fakeBd, bdReadyRow } from './helpers.js';
+import { tmpData, tmpDir, fakeBd, bdReadyRow } from './helpers.js';
 import { openDb, createProject as createProjectRow, getProject, updateProject, listProjects, getLease, listJobs, acquireLease, getRunUsage, recordRunUsage, avgDeltaForJob, setSetting, getRun, BEAD_OUTCOMES } from '../lib/db.js';
 import { createBeads } from '../lib/beads.js';
 import { createProjects, parseProjectConfig, rejectedConfig, completionMarker, beadPrompt, pinPermMode } from '../lib/projects.js';
@@ -133,6 +133,20 @@ test('linkFromMain: optional list of repo-relative paths; absolute, "..", blank 
   }
 });
 
+test('cwd: "..", absolute and blank are refused; a nested relative path is kept', () => {
+  for (const bad of ['../other', '/etc', 'a/../../x', 'a/..', 'a/../b', '', '   ', 123, null]) {
+    const r = parseProjectConfig({ autoLabel: 'u', cwd: bad });
+    assert.equal(r.ok, false, JSON.stringify(bad));
+    assert.match(r.errors.join(' '), /cwd must be a repo-relative path/);
+    assert.equal(r.config.cwd, '.');
+  }
+  assert.equal(parseProjectConfig({ autoLabel: 'u', cwd: 'sub/dir' }).config.cwd, 'sub/dir');
+  assert.equal(parseProjectConfig({ autoLabel: 'u', cwd: './sub/dir/' }).config.cwd, 'sub/dir');
+  assert.equal(parseProjectConfig({ autoLabel: 'u', cwd: '.' }).config.cwd, '.');
+  assert.equal(parseProjectConfig({ autoLabel: 'u', cwd: './' }).config.cwd, '.');
+  assert.equal(parseProjectConfig({ autoLabel: 'u' }).config.cwd, '.');
+});
+
 // --- rejected declarations must not launder clean on re-parse -----------
 
 const REJECTED_DECLS = [
@@ -142,6 +156,7 @@ const REJECTED_DECLS = [
   { name: 'minHeadroomPct as a string', decl: { autoLabel: 'unattended', budget: { minHeadroomPct: '50%' } } },
   { name: 'ignoreGuard self-granted', decl: { autoLabel: 'unattended', budget: { ignoreGuard: true } } },
   { name: 'missing autoLabel', decl: { enabled: true } },
+  { name: 'escaped cwd', decl: { autoLabel: 'unattended', cwd: '../other' } },
   { name: 'two faults at once', decl: { defaults: { permMode: 'yolo' }, budget: { minHeadroomPct: 250 } } },
   { name: 'an absurdly long permMode', decl: { autoLabel: 'unattended', defaults: { permMode: 'y'.repeat(5000) } } },
 ];
@@ -1730,4 +1745,89 @@ test('a project with no trusted hooks copy starts nothing, claims nothing and sa
   assert.deepEqual(projects.warningsFor(project.id).filter((w) => /no trusted run hooks/.test(w)), []);
   await projects.pollProject(project.id);
   assert.equal(runner.starts.length, 1);
+});
+
+// --- cwd containment (claude-scheduler-3xc.5) ----------------------------
+
+test('a cwd that symlinks out of the worktree is refused before launch', async () => {
+  const wt = tmpDir('cs-wt-');
+  symlinkSync('/', join(wt, 'sub'));
+  let removed = 0;
+  const worktrees = {
+    ensure: async () => ({ path: wt, created: true }),
+    remove: async () => { removed++; return { removed: true }; },
+  };
+  const { db, bd, projects, project, runner } = setup({
+    config: { ...CONFIG, cwd: 'sub' }, worktrees,
+    bdHandlers: {
+      ready: { stdout: JSON.stringify([bdReadyRow({ id: 'sp-1', labels: ['unattended'] })]) },
+      show: { stdout: JSON.stringify([bdReadyRow({ id: 'sp-1', labels: ['unattended'] })]) },
+      update: { stdout: JSON.stringify([bdReadyRow({ id: 'sp-1' })]) },
+    },
+  });
+  setSetting(db, 'worktreeRoot', dirname(wt));
+  const r = await projects.pollProject(project.id);
+  assert.equal(runner.starts.length, 0, 'nothing launched');
+  assert.match(r.skipped[0].reason, /outside the worktree/);
+  assert.equal(removed, 1, 'prepared worktree is reaped');
+  assert.equal(getLease(db, project.id, 'sp-1')?.state ?? 'released', 'released');
+  assert.ok(bd.calls.filter((c) => c.sub === 'update').length >= 2, 'claimed, then handed back');
+});
+
+test('a cwd that hits a dangling symlink escaping the worktree is refused before launch', async () => {
+  const wt = tmpDir('cs-wt-');
+  symlinkSync('/nonexistent-escape-target', join(wt, 'sub'));
+  const worktrees = {
+    ensure: async () => ({ path: wt, created: true }),
+    remove: async () => ({ removed: true }),
+  };
+  const { db, projects, project, runner } = setup({
+    config: { ...CONFIG, cwd: 'sub/nested' }, worktrees,
+    bdHandlers: {
+      ready: { stdout: JSON.stringify([bdReadyRow({ id: 'sp-1', labels: ['unattended'] })]) },
+      show: { stdout: JSON.stringify([bdReadyRow({ id: 'sp-1', labels: ['unattended'] })]) },
+      update: { stdout: JSON.stringify([bdReadyRow({ id: 'sp-1' })]) },
+    },
+  });
+  setSetting(db, 'worktreeRoot', dirname(wt));
+  const r = await projects.pollProject(project.id);
+  assert.equal(runner.starts.length, 0, 'nothing launched');
+  assert.match(r.skipped[0].reason, /outside the worktree/);
+});
+
+test('a cwd that symlinks out of the repo without a worktree is refused before launch', async () => {
+  const repo = tmpDir('cs-repo-');
+  symlinkSync('/', join(repo, 'sub'));
+  const { db, projects, project, runner } = setup({
+    config: { ...CONFIG, cwd: 'sub' },
+    bdHandlers: {
+      ready: { stdout: JSON.stringify([bdReadyRow({ id: 'sp-1', labels: ['unattended'] })]) },
+      show: { stdout: JSON.stringify([bdReadyRow({ id: 'sp-1', labels: ['unattended'] })]) },
+      update: { stdout: JSON.stringify([bdReadyRow({ id: 'sp-1' })]) },
+    },
+  });
+  updateProject(db, project.id, { path: repo });
+  const r = await projects.pollProject(project.id);
+  assert.equal(runner.starts.length, 0, 'nothing launched');
+  assert.match(r.skipped[0].reason, /outside the worktree/);
+});
+
+test('a valid nested cwd inside a worktree launches (whether or not the subdir exists yet)', async () => {
+  const wt = tmpDir('cs-wt-');
+  mkdirSync(join(wt, 'existing', 'pkg'), { recursive: true });
+  const worktrees = {
+    ensure: async () => ({ path: wt, created: true }),
+    remove: async () => ({ removed: true }),
+  };
+  const row = JSON.stringify([bdReadyRow({ id: 'sp-1', labels: ['unattended'] })]);
+  for (const sub of ['existing/pkg', 'missing/pkg']) {
+    const { db, projects, project, runner } = setup({
+      config: { ...CONFIG, cwd: sub }, worktrees,
+      bdHandlers: { ready: { stdout: row }, show: { stdout: row }, update: { stdout: row } },
+    });
+    setSetting(db, 'worktreeRoot', dirname(wt));
+    const r = await projects.pollProject(project.id);
+    assert.equal(r.started.length, 1, `should start for ${sub}`);
+    assert.equal(runner.starts[0].job.cwd, join(wt, sub));
+  }
 });
