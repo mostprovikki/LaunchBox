@@ -1918,3 +1918,31 @@ test('with no worktreeRoot setting a bead runs in <data>/worktrees, never the pr
   await finished;
   assert.deepEqual(reapRoots, [join(process.env.CS_DATA, 'worktrees')]);
 });
+
+test('materialise passes _wtPath from wt.path when worktree is created and null otherwise', async () => {
+  const row = JSON.stringify([bdReadyRow({ id: 'sp-1', labels: ['unattended'] })]);
+  const wtRoot = tmpDir('cs-wtpath-');
+  const wtPath = join(wtRoot, 'repo--sp-1');
+  mkdirSync(join(wtPath, 'packages/app'), { recursive: true });
+  const worktrees = {
+    ensure: async () => ({ path: wtPath, created: true }),
+    remove: async () => ({ removed: true }),
+  };
+  const s1 = setup({
+    config: { ...CONFIG, cwd: 'packages/app' },
+    worktrees,
+    bdHandlers: { ready: { stdout: row }, show: { stdout: row }, update: { stdout: row } },
+  });
+  setSetting(s1.db, 'worktreeRoot', wtRoot);
+  await s1.projects.pollProject(s1.project.id);
+  assert.equal(s1.runner.starts[0].job.cwd, join(wtPath, 'packages/app'));
+  assert.equal(s1.runner.starts[0].job.params._wtPath, wtPath);
+
+  const s2 = setup({
+    config: { ...CONFIG, cwd: '.' },
+    worktrees: null,
+    bdHandlers: { ready: { stdout: row }, show: { stdout: row }, update: { stdout: row } },
+  });
+  await s2.projects.pollProject(s2.project.id);
+  assert.equal(s2.runner.starts[0].job.params._wtPath, null);
+});

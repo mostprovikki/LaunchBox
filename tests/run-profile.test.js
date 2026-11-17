@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpData, tmpDir } from './helpers.js';
 import {
-  shq, allowedTools, runSettings, runGitConfig, writeRunGitConfig, runHooksDir, installRunHooks,
+  shq, allowedTools, denyRules, runSettings, runGitConfig, writeRunGitConfig, runHooksDir, installRunHooks,
 } from '../lib/run-profile.js';
 
 // claude-scheduler-3xc.2: what an unattended Claude run may do. The values are
@@ -219,4 +219,115 @@ test('installRunHooks leaves prior trusted hooks intact when copying a broken sy
   assert.equal(existsSync(join(first.dir, 'commit-msg')), true, 'prior commit-msg remains');
   assert.equal(readFileSync(join(first.dir, 'leak-check/leak-check.sh'), 'utf8'), '#!/bin/sh\nexit 0\n', 'prior leak-check copy remains intact');
   assert.deepEqual(readdirSync(join(data, 'run-hooks')), ['p-atomic'], 'no staging or backup dir left behind');
+});
+
+test('runSettings denies Edit and denyWrite on commonDir config, hooks, config.worktree, commondir, gitdir and worktree .git', () => {
+  const s = runSettings({ permMode: 'auto', ...ctx, commonDir: '/common' });
+  const deny = s.permissions.deny;
+  const w = s.sandbox.filesystem.denyWrite;
+  for (const r of [
+    'Edit(.git)', 'Edit(.git/**)',
+    'Edit(//repo/.git)', 'Edit(//repo/.git/**)',
+    'Edit(//wt/.git)', 'Edit(//wt/.git/**)',
+    'Edit(//common/config)', 'Edit(//common/config.worktree)', 'Edit(//common/hooks/**)',
+    'Edit(//common/worktrees/*/config.worktree)', 'Edit(//common/worktrees/*/commondir)', 'Edit(//common/worktrees/*/gitdir)',
+  ]) {
+    assert.ok(deny.includes(r), `denies ${r}`);
+  }
+  for (const p of [
+    '/wt/.git', '/repo/.git',
+    '/common/config', '/common/hooks', '/common/config.worktree',
+    '/common/worktrees/*/config.worktree', '/common/worktrees/*/commondir', '/common/worktrees/*/gitdir',
+  ]) {
+    assert.ok(w.includes(p), `denyWrite includes ${p}`);
+  }
+});
+
+test('denyRules blocks status, label, assignee, owner and claim flags even after --append-notes', () => {
+  const deny = denyRules({ projectPath: '/repo', dataDir: '/data', beadId: 'sp-1' });
+  for (const b of ['bd', "bd -C '/repo'"]) {
+    for (const f of ['--status', '--add-label', '--remove-label', '--set-labels', '--claim', '--assignee', '--owner']) {
+      assert.ok(deny.includes(`Bash(${b} update sp-1 ${f}:*)`), `blocks leading ${f} on ${b}`);
+      assert.ok(deny.includes(`Bash(${b} update sp-1 * ${f}:*)`), `blocks trailing ${f} on ${b}`);
+    }
+  }
+});
+
+test('denyRules and runSettings refuse parentheses and newlines in paths', () => {
+  for (const bad of ['/repo(1)', '/repo)1', '/repo\n/x', '/repo\r/x', 'relative/path']) {
+    for (const field of ['projectPath', 'cwd', 'commonDir', 'dataDir', 'wtPath']) {
+      assert.throws(() => runSettings({ permMode: 'auto', ...ctx, [field]: bad }), /glob character|absolute/);
+    }
+    for (const field of ['projectPath', 'dataDir', 'cwd', 'commonDir', 'wtPath']) {
+      assert.throws(() => denyRules({ projectPath: '/repo', dataDir: '/data', [field]: bad }), /glob character|absolute/);
+    }
+  }
+  assert.ok(Array.isArray(denyRules({ projectPath: '/repo', dataDir: '/data' })));
+});
+
+test('runSettings protects worktree root protected files even when config.cwd is a nested subdirectory', () => {
+  const s = runSettings({
+    permMode: 'auto',
+    cwd: '/wt/packages/app',
+    wtPath: '/wt',
+    projectPath: '/repo',
+    commonDir: '/repo/.git',
+    dataDir: '/data',
+  });
+  const deny = s.permissions.deny;
+  const w = s.sandbox.filesystem.denyWrite;
+  for (const p of ['.scheduler.json', '.claude/**', '.beads/**', '.mcp.json', '.codex/**', '.gitattributes', '.git', '.git/**']) {
+    assert.ok(deny.includes(`Edit(//wt/${p})`), `denies worktree root ${p}`);
+  }
+  for (const p of ['.beads/**', '.git', '.git/**']) {
+    assert.ok(deny.includes(`Edit(//wt/packages/app/${p})`), `denies nested cwd ${p}`);
+  }
+  for (const p of [
+    '/wt/.scheduler.json', '/wt/.claude', '/wt/.beads', '/wt/.git',
+    '/wt/packages/app/.scheduler.json', '/wt/packages/app/.beads', '/wt/packages/app/.git',
+    '/repo/.scheduler.json', '/repo/.git',
+  ]) {
+    assert.ok(w.includes(p), `denyWrite includes ${p}`);
+  }
+  assert.equal(new Set(w).size, w.length, 'denyWrite entries are deduplicated');
+});
+
+test('runSettings adds physical-path denies alongside logical ones for symlinks and preserves no-worktree .beads', () => {
+  const base = tmpDir('cs-sym-');
+  mkdirSync(join(base, 'real/repo/.git'), { recursive: true });
+  mkdirSync(join(base, 'real/repo/.beads'), { recursive: true });
+  mkdirSync(join(base, 'real/wt'), { recursive: true });
+  mkdirSync(join(base, 'real/data'), { recursive: true });
+  const rRoot = realpathSync(join(base, 'real'));
+  const linkRoot = join(base, 'link');
+  symlinkSync(rRoot, linkRoot);
+
+  const s = runSettings({
+    permMode: 'auto',
+    cwd: join(linkRoot, 'wt'),
+    wtPath: join(linkRoot, 'wt'),
+    projectPath: join(linkRoot, 'repo'),
+    commonDir: join(rRoot, 'repo/.git'),
+    dataDir: join(linkRoot, 'data'),
+  });
+  const deny = s.permissions.deny;
+  const fs = s.sandbox.filesystem;
+  assert.ok(deny.includes(`Edit(//${rRoot.replace(/^\/+/, '')}/wt/.git)`), 'physical wt .git denied');
+  assert.ok(deny.includes(`Edit(//${linkRoot.replace(/^\/+/, '')}/wt/.git)`), 'logical wt .git denied');
+  assert.ok(fs.denyWrite.includes(join(rRoot, 'wt/.scheduler.json')), 'physical wt denyWrite');
+  assert.ok(fs.denyWrite.includes(join(linkRoot, 'wt/.scheduler.json')), 'logical wt denyWrite');
+  assert.ok(fs.denyRead.includes(join(rRoot, 'data')), 'physical dataDir denyRead');
+  assert.ok(fs.allowRead.includes(join(rRoot, 'data/run-git')), 'physical run-git readable');
+
+  // No-worktree where cwd is physical and projectPath is logical symlink: real .beads must remain writable
+  const flat = runSettings({
+    permMode: 'auto',
+    cwd: join(rRoot, 'repo'),
+    wtPath: join(rRoot, 'repo'),
+    projectPath: join(linkRoot, 'repo'),
+    commonDir: join(rRoot, 'repo/.git'),
+    dataDir: join(linkRoot, 'data'),
+  });
+  assert.equal(flat.sandbox.filesystem.denyWrite.includes(join(rRoot, 'repo/.beads')), false);
+  assert.equal(flat.permissions.deny.includes(`Edit(//${rRoot.replace(/^\/+/, '')}/repo/.beads/**)`), false);
 });

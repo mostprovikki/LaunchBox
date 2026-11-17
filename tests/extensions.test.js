@@ -185,3 +185,24 @@ test('a bead run drops every GIT_* var the daemon has before setting its own', (
     delete process.env.GIT_CONFIG_PARAMETERS;
   }
 });
+
+test('a bead run forwards _wtPath to runSettings when set, and falls back to job.cwd when absent', () => {
+  beadData();
+  const claude = extensions.get('claude');
+  const setting = (k, d) => d;
+  const nested = claude.command({
+    id: 'j-wt', cwd: '/wt/packages/app',
+    params: { prompt: 'p', model: 'default', permMode: 'auto', ...BEAD, _wtPath: '/wt' },
+  }, { setting });
+  const nestedSettings = JSON.parse(nested.args[nested.args.indexOf('--settings') + 1]);
+  assert.ok(nestedSettings.permissions.deny.includes('Edit(//wt/.scheduler.json)'));
+  assert.ok(nestedSettings.sandbox.filesystem.denyWrite.includes('/wt/.git'));
+  assert.ok(nestedSettings.sandbox.filesystem.denyWrite.includes('/wt/packages/app/.git'));
+
+  const fallback = claude.command({
+    id: 'j-fb', cwd: '/wt-fb',
+    params: { prompt: 'p', model: 'default', permMode: 'auto', ...BEAD },
+  }, { setting });
+  const fbSettings = JSON.parse(fallback.args[fallback.args.indexOf('--settings') + 1]);
+  assert.ok(fbSettings.sandbox.filesystem.denyWrite.includes('/wt-fb/.git'));
+});

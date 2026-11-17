@@ -33,7 +33,10 @@ function beadRun(job, args) {
     throw new Error(`project ${p._projectId} has no trusted run hooks; pause and re-activate it`);
   }
   const mode = BEAD_MODE[p.permMode] ?? 'dontAsk';
-  const ctx = { permMode: p.permMode, cwd: job.cwd, projectPath: p._projectPath, commonDir: p._commonDir, dataDir: dataDir(), beadId: p._beadId };
+  const ctx = {
+    permMode: p.permMode, cwd: job.cwd, projectPath: p._projectPath, commonDir: p._commonDir,
+    wtPath: p._wtPath ?? job.cwd, dataDir: dataDir(), beadId: p._beadId,
+  };
   // claude-scheduler-3xc.1: no user, project or local settings (so no
   // repo-committed hooks) and no MCP servers. extraArgs is ignored: bead rows
   // never set it, and a future writer must not be able to re-add a bypass flag
