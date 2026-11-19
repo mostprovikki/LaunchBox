@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createBranches, parseBeadId, BranchError } from '../lib/branches.js';
+import { createBranches, parseBeadId, BranchError, unexpectedRefMoves } from '../lib/branches.js';
 
 const g = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8' });
 function repo(branch = 'main') {
@@ -107,5 +107,49 @@ test('remove: deletes a merged branch, refuses an unmerged one without force', a
     branchWithCommit(dir, 'scheduler/p-1--sp-2', 'c.txt', 'discard me');
     await b.remove(dir, 'scheduler/p-1--sp-2', { force: true });
     assert.doesNotMatch(g(dir, 'branch', '--list'), /sp-2/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('refSnapshot & unexpectedRefMoves: detects main move, other scheduler/* move, creation, and deletion, ignoring allowedRefs', async () => {
+  const dir = repo();
+  try {
+    const b = createBranches();
+    branchWithCommit(dir, 'scheduler/p-1--sp-1', 'b.txt', 'sp-1');
+    branchWithCommit(dir, 'scheduler/p-1--sp-2', 'c.txt', 'sp-2');
+    const before = await b.refSnapshot(dir);
+    assert.equal(before.baseBranch, 'main');
+    assert.equal(before.baseSha, g(dir, 'rev-parse', 'refs/heads/main').trim());
+    assert.equal(Object.keys(before.refs).length, 2);
+
+    // Move own branch (allowed) and another active branch (allowed) -> no unexpected moves
+    g(dir, 'checkout', '-q', 'scheduler/p-1--sp-1');
+    writeFileSync(join(dir, 'b2.txt'), 'b2\n'); g(dir, 'add', 'b2.txt'); g(dir, 'commit', '-q', '-m', 'sp-1-2');
+    g(dir, 'checkout', '-q', 'main');
+    const afterOwn = await b.refSnapshot(dir);
+    assert.deepEqual(
+      unexpectedRefMoves(before, afterOwn, { allowedRefs: ['refs/heads/scheduler/p-1--sp-1'] }),
+      [],
+    );
+
+    // Move main, move sp-2, create sp-3, delete sp-2? Let's move main & sp-2 & create sp-3
+    writeFileSync(join(dir, 'm2.txt'), 'm2\n'); g(dir, 'add', 'm2.txt'); g(dir, 'commit', '-q', '-m', 'tamper main');
+    const newMainSha = g(dir, 'rev-parse', 'refs/heads/main').trim();
+    g(dir, 'update-ref', 'refs/heads/scheduler/p-1--sp-2', newMainSha);
+    g(dir, 'update-ref', 'refs/heads/scheduler/p-1--sp-3', newMainSha);
+    const afterTamper = await b.refSnapshot(dir);
+    const moved = unexpectedRefMoves(afterOwn, afterTamper, { allowedRefs: ['refs/heads/scheduler/p-1--sp-1'] });
+    assert.deepEqual(moved.sort(), [
+      'refs/heads/main',
+      'refs/heads/scheduler/p-1--sp-2',
+      'refs/heads/scheduler/p-1--sp-3',
+    ]);
+
+    // Delete sp-3 -> also detected
+    g(dir, 'update-ref', '-d', 'refs/heads/scheduler/p-1--sp-3');
+    const afterDelete = await b.refSnapshot(dir);
+    assert.deepEqual(
+      unexpectedRefMoves(afterTamper, afterDelete, { allowedRefs: [] }),
+      ['refs/heads/scheduler/p-1--sp-3'],
+    );
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

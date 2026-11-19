@@ -31,7 +31,7 @@ import { join } from 'node:path';
 import { tmpData, fakeSpawn, fakeBd, extensions } from './helpers.js';
 import { ensureDirs } from '../lib/paths.js';
 import { ensureToken } from '../lib/token.js';
-import { openDb, createProject } from '../lib/db.js';
+import { openDb, createProject, setSetting } from '../lib/db.js';
 import { createBeads } from '../lib/beads.js';
 import { createProjects } from '../lib/projects.js';
 import { createRunner } from '../lib/runner.js';
@@ -418,4 +418,21 @@ test('with no branches engine the three routes are 501, the same as the other op
   assert.equal((await call(base(), 'GET', branchesPath(p.id))).status, 501);
   assert.equal((await call(base(), 'POST', `${branchesPath(p.id)}/r--sp-1/merge`, {})).status, 501);
   assert.equal((await call(base(), 'DELETE', `${branchesPath(p.id)}/r--sp-1`, {})).status, 501);
+});
+
+test('merge: refuses with 409 ref-tampered BEFORE approve() when refTampered marker is set', async (t) => {
+  const dir = repo();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const { db, server, base, close, approval } = await boot();
+  t.after(() => close());
+  void server;
+  branchWithCommit(dir, 'scheduler/r--sp-1', 'b.txt', 'feat (sp-1)');
+  const p = register(db, dir);
+  setSetting(db, `refTampered:${p.id}`, JSON.stringify({ beadId: 'sp-1', moved: ['refs/heads/main'], at: new Date().toISOString() }));
+
+  const r = await call(base(), 'POST', `${branchesPath(p.id)}/r--sp-1/merge`, {});
+  assert.equal(r.status, 409);
+  assert.equal(r.body.code, 'ref-tampered');
+  assert.equal(approval.asked.length, 0, 'refused BEFORE approve()');
+  assert.equal(mainCount(dir), 1, 'main untouched');
 });

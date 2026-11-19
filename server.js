@@ -34,7 +34,7 @@ import { createWorktrees } from './lib/worktree.js';
 import { createBranches } from './lib/branches.js';
 import { inboxItems, recordHold, knownBead, HOLD_DAYS } from './lib/inbox.js';
 import {
-  createProjects, parseProjectConfig, rejectedConfig, CONFIG_FILE,
+  createProjects, parseProjectConfig, rejectedConfig, CONFIG_FILE, isRefTampered,
   DEFAULT_POLL_SEC as BEADS_DEFAULT_POLL_SEC, POLL_FLOOR_SEC as BEADS_POLL_FLOOR_SEC,
 } from './lib/projects.js';
 import { startUninstall } from './lib/uninstall.js';
@@ -1965,6 +1965,12 @@ export function createApp({
     // Refused BEFORE approve(): a dialog for a request the server was going to
     // refuse anyway is a way to train a reflexive yes.
     if (!project || !branch) return res.status(404).json({ error: 'not found' });
+    if (isRefTampered(db, project.id)) {
+      return res.status(409).json({
+        code: 'ref-tampered',
+        error: 'a bead run moved protected git refs in this repo; inspect and clear the warning before merging',
+      });
+    }
     if (!await approve(req, res, {
       action: 'branch.merge',
       detail: `merge ${branch} into main in “${clampName(project.name)}”`,
@@ -2411,7 +2417,7 @@ export async function main() {
   const worktrees = createWorktrees();
   // The review queue's list/merge/delete over scheduler/* bead branches.
   const branches = createBranches();
-  const projects = createProjects({ db, beads, runner, worktrees, pause });
+  const projects = createProjects({ db, beads, runner, worktrees, pause, branches });
   // A daemon that swallows these is a daemon that polls silently and tells nobody
   // why nothing ran. Busy is logged as the routine event it is, not as a fault.
   projects.events.on('busy', ({ projectId, consecutive }) =>

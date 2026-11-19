@@ -1,13 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { join, dirname } from 'node:path';
-import { existsSync, mkdirSync, symlinkSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { runHooksDir, installRunHooks } from '../lib/run-profile.js';
 import { EventEmitter } from 'node:events';
 import { tmpData, tmpDir, fakeBd, bdReadyRow } from './helpers.js';
 import { openDb, createProject as createProjectRow, getProject, updateProject, listProjects, getLease, listJobs, acquireLease, getRunUsage, recordRunUsage, avgDeltaForJob, setSetting, getRun, BEAD_OUTCOMES } from '../lib/db.js';
 import { createBeads } from '../lib/beads.js';
-import { createProjects, parseProjectConfig, rejectedConfig, completionMarker, beadPrompt, UNTRUSTED_OPEN, UNTRUSTED_CLOSE, pinPermMode, pinDeclaration, PINNED_FIELDS } from '../lib/projects.js';
+import { createBranches } from '../lib/branches.js';
+import { branchFor } from '../lib/worktree.js';
+import { createProjects, parseProjectConfig, rejectedConfig, completionMarker, beadPrompt, UNTRUSTED_OPEN, UNTRUSTED_CLOSE, pinPermMode, pinDeclaration, PINNED_FIELDS, isRefTampered, clearRefTamper } from '../lib/projects.js';
 
 // Every project here is as activation leaves it: with its trusted hooks copy,
 // which the poller requires before it starts a bead (claude-scheduler-3xc.2).
@@ -1971,4 +1974,54 @@ test('a ready bead created by the scheduler actor is skipped until a human recre
     assert.equal(runner.starts.length, 0, actor);
     assert.match(r.skipped[0].reason, /created by the scheduler/);
   }
+});
+
+test('refSnapshot: moving main or another scheduler/* ref during a bead run raises ref-tampered warning and persists tamper marker', async () => {
+  const repoDir = tmpDir('cs-reftamper-');
+  const g = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], { cwd: repoDir, encoding: 'utf8' });
+  g('init', '-q', '-b', 'main');
+  writeFileSync(join(repoDir, 'a.txt'), 'a\n'); g('add', 'a.txt'); g('commit', '-q', '-m', 'init');
+  // Another bead's branch awaiting review
+  g('checkout', '-q', '-b', 'scheduler/repo--other-1');
+  writeFileSync(join(repoDir, 'o.txt'), 'o\n'); g('add', 'o.txt'); g('commit', '-q', '-m', 'other');
+  g('checkout', '-q', 'main');
+
+  const db = freshDb();
+  const bd = fakeBd({
+    '--version': { stdout: 'bd version 1.1.0 (Homebrew)' },
+    where: { stdout: JSON.stringify({ path: join(repoDir, '.beads'), database_path: join(repoDir, '.beads/db') }) },
+    ready: { stdout: JSON.stringify([bdReadyRow({ id: 'sp-1', labels: ['unattended'] })]) },
+    show: { stdout: JSON.stringify([bdReadyRow({ id: 'sp-1', labels: ['unattended'] })]) },
+    update: { stdout: JSON.stringify([bdReadyRow({ id: 'sp-1' })]) },
+    close: { stdout: JSON.stringify([bdReadyRow({ id: 'sp-1', status: 'closed' })]) },
+  });
+  const beads = createBeads({ execFileFn: bd });
+  const runner = fakeRunner({ db });
+  const project = createProject(db, { name: 'repo', path: repoDir, state: 'active', config: CONFIG, beadsDir: join(repoDir, '.beads') });
+  const branches = createBranches();
+  const projects = createProjects({ db, beads, runner, branches });
+
+  const r = await projects.pollProject(project.id);
+  assert.equal(r.started.length, 1);
+
+  // Move own branch (allowed) + tamper with main and scheduler/repo--other-1 (forbidden)
+  const ownBranch = branchFor(project, 'sp-1');
+  g('branch', ownBranch);
+  writeFileSync(join(repoDir, 'tamper.txt'), 'tamper\n'); g('add', 'tamper.txt'); g('commit', '-q', '-m', 'tamper main');
+  const mainSha = g('rev-parse', 'refs/heads/main').trim();
+  g('update-ref', 'refs/heads/scheduler/repo--other-1', mainSha);
+
+  const finished = new Promise((resolve) => projects.events.once('finished', resolve));
+  runner.finish(r.started[0].runId, 'ok', { resultText: completionMarker('sp-1') });
+  await finished;
+
+  assert.equal(isRefTampered(db, project.id), true);
+  const warns = projects.warningsFor(project.id).join('\n');
+  assert.match(warns, /ref-tampered:/);
+  assert.match(warns, /refs\/heads\/main/);
+  assert.match(warns, /refs\/heads\/scheduler\/repo--other-1/);
+  assert.doesNotMatch(warns, new RegExp(ownBranch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+
+  clearRefTamper(db, project.id);
+  assert.equal(isRefTampered(db, project.id), false);
 });
