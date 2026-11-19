@@ -6,11 +6,11 @@ import { existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { runHooksDir, installRunHooks } from '../lib/run-profile.js';
 import { EventEmitter } from 'node:events';
 import { tmpData, tmpDir, fakeBd, bdReadyRow } from './helpers.js';
-import { openDb, createProject as createProjectRow, getProject, updateProject, listProjects, getLease, listJobs, acquireLease, getRunUsage, recordRunUsage, avgDeltaForJob, setSetting, getRun, BEAD_OUTCOMES } from '../lib/db.js';
+import { openDb, createProject as createProjectRow, getProject, updateProject, listProjects, getLease, listJobs, acquireLease, getRunUsage, recordRunUsage, avgDeltaForJob, setSetting, getRun, insertRun, updateRun, findJobByBead, BEAD_OUTCOMES } from '../lib/db.js';
 import { createBeads } from '../lib/beads.js';
 import { createBranches } from '../lib/branches.js';
 import { branchFor } from '../lib/worktree.js';
-import { createProjects, parseProjectConfig, rejectedConfig, completionMarker, beadPrompt, UNTRUSTED_OPEN, UNTRUSTED_CLOSE, pinPermMode, pinDeclaration, PINNED_FIELDS, isRefTampered, clearRefTamper } from '../lib/projects.js';
+import { createProjects, parseProjectConfig, rejectedConfig, completionMarker, beadPrompt, UNTRUSTED_OPEN, UNTRUSTED_CLOSE, pinPermMode, pinDeclaration, PINNED_FIELDS, isRefTampered, clearRefTamper, RETRY_CAP, RETRY_COOLDOWN_MS, retryCapped } from '../lib/projects.js';
 
 // Every project here is as activation leaves it: with its trusted hooks copy,
 // which the poller requires before it starts a bead (claude-scheduler-3xc.2).
@@ -2024,4 +2024,49 @@ test('refSnapshot: moving main or another scheduler/* ref during a bead run rais
 
   clearRefTamper(db, project.id);
   assert.equal(isRefTampered(db, project.id), false);
+});
+
+test('a bead handed back three times in a row is not retried for a day', async () => {
+  let clock = Date.UTC(2026, 10, 1, 12, 0, 0);
+  const { db, project, runner, beads } = setup({
+    bdHandlers: {
+      ready: { stdout: JSON.stringify([bdReadyRow({ id: 'sp-1', labels: ['unattended'] })]) },
+      show: { stdout: JSON.stringify([bdReadyRow({ id: 'sp-1', labels: ['unattended'] })]) },
+      update: { stdout: JSON.stringify([bdReadyRow({ id: 'sp-1' })]) },
+    },
+  });
+  const projects = createProjects({ db, beads, runner, now: () => clock });
+
+  // Seed the job via one poll and finish its first run.
+  const first = await projects.pollProject(project.id);
+  assert.equal(first.started.length, 1);
+  const finished = new Promise((resolve) => projects.events.once('finished', resolve));
+  runner.finish(first.started[0].runId, 'fail');
+  await finished;
+
+  const job = findJobByBead(db, project.id, 'sp-1');
+  const oneHourAgo = new Date(clock - 3600e3).toISOString();
+  // Replace/seed 3 terminal runs: two handed-back and the newest stranded (mixed case).
+  db.prepare('DELETE FROM runs WHERE jobId = ?').run(job.id);
+  for (let i = 0; i < RETRY_CAP; i++) {
+    const r = insertRun(db, { jobId: job.id, status: 'fail', trigger: 'beads' });
+    db.prepare('UPDATE runs SET createdAt = ? WHERE id = ?').run(new Date(clock - (RETRY_CAP - i) * 3600e3).toISOString(), r.id);
+    updateRun(db, r.id, {
+      status: 'fail',
+      beadOutcome: i === RETRY_CAP - 1 ? 'stranded' : 'handed-back',
+      finishedAt: oneHourAgo,
+    });
+  }
+
+  const startsBefore = runner.starts.length;
+  const capped = await projects.pollProject(project.id);
+  assert.equal(runner.starts.length, startsBefore, 'must not start a 4th run within cooldown');
+  assert.equal(getLease(db, project.id, 'sp-1')?.state ?? 'released', 'released', 'no lease churn');
+  assert.match(capped.skipped[0].reason, /handed back 3 times/);
+
+  // 25 hours later: cooldown has elapsed and it runs again.
+  clock += 25 * 3600e3;
+  const after = await projects.pollProject(project.id);
+  assert.equal(after.started.length, 1);
+  assert.equal(runner.starts.length, startsBefore + 1);
 });
