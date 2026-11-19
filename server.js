@@ -32,6 +32,7 @@ import { createBeads } from './lib/beads.js';
 import { localiseGraphHtml } from './lib/beads-graph.js';
 import { createWorktrees } from './lib/worktree.js';
 import { createBranches } from './lib/branches.js';
+import { runHooksDir } from './lib/run-profile.js';
 import { inboxItems, recordHold, knownBead, HOLD_DAYS } from './lib/inbox.js';
 import {
   createProjects, parseProjectConfig, rejectedConfig, CONFIG_FILE, isRefTampered,
@@ -1938,6 +1939,7 @@ export function createApp({
     if (!project) return res.status(404).json({ error: 'not found' });
     try {
       const rows = await branches.list(project.path);
+      const hooksDir = runHooksDir(project.id);
       const out = [];
       for (const r of rows) {
         let title = null;
@@ -1950,7 +1952,13 @@ export function createApp({
           title = bead?.title ?? null;
           note = noteVerdict(bead?.notes);
         }
-        out.push({ ...r, title, note });
+        let leakBlocked = null;
+        if (branches.checkLeak) {
+          const leak = await branches.checkLeak(project.path, r.branch, { hooksDir })
+            .catch((err) => ({ ok: false, reason: err?.message ?? String(err) }));
+          if (!leak.ok) leakBlocked = leak.reason || 'leak-check refused branch';
+        }
+        out.push({ ...r, title, note, leakBlocked });
       }
       res.json({ branches: out });
     } catch (err) {
@@ -1970,6 +1978,21 @@ export function createApp({
         code: 'ref-tampered',
         error: 'a bead run moved protected git refs in this repo; inspect and clear the warning before merging',
       });
+    }
+    if (branches.checkLeak) {
+      let leak;
+      try {
+        leak = await branches.checkLeak(project.path, branch, { hooksDir: runHooksDir(project.id) });
+      } catch (err) {
+        const status = err?.code === 'unknown-branch' ? 404 : 502;
+        return res.status(status).json({ error: err?.message ?? String(err), code: err?.code ?? null });
+      }
+      if (!leak.ok) {
+        return res.status(409).json({
+          code: 'leak-check',
+          error: `leak-check refused ${branch}: ${leak.reason}`,
+        });
+      }
     }
     if (!await approve(req, res, {
       action: 'branch.merge',

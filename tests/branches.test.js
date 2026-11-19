@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createBranches, parseBeadId, BranchError, unexpectedRefMoves } from '../lib/branches.js';
@@ -152,4 +152,58 @@ test('refSnapshot & unexpectedRefMoves: detects main move, other scheduler/* mov
       ['refs/heads/scheduler/p-1--sp-3'],
     );
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('checkLeak: runs trusted leak-check.sh over base..branch diff + messages, checks leak-check.email, skips when absent', async () => {
+  const dir = repo();
+  const hooksDir = mkdtempSync(join(tmpdir(), 'cs-hooks-'));
+  try {
+    const b = createBranches();
+    branchWithCommit(dir, 'scheduler/p-1--sp-clean', 'clean.txt', 'clean commit');
+    // No leak-check.sh -> skipped
+    const skipped = await b.checkLeak(dir, 'scheduler/p-1--sp-clean', { hooksDir });
+    assert.deepEqual(skipped, { ok: true, skipped: true });
+
+    // Install a trusted leak-check.sh that inspects staged files and commit messages
+    const lcDir = join(hooksDir, 'leak-check');
+    mkdirSync(lcDir, { recursive: true });
+    writeFileSync(join(lcDir, 'leak-check.sh'), [
+      '#!/bin/sh',
+      'set -e',
+      'if git diff --cached --name-only | grep -q "\\.pdf$"; then',
+      '  echo "refused: data file (.pdf) staged" >&2',
+      '  exit 1',
+      'fi',
+      'if grep -q "PLANTED_SECRET" "$1"; then',
+      '  echo "refused: planted secret in commit msg" >&2',
+      '  exit 1',
+      'fi',
+      'exit 0',
+    ].join('\n'));
+
+    // Clean branch passes
+    const okRes = await b.checkLeak(dir, 'scheduler/p-1--sp-clean', { hooksDir });
+    assert.equal(okRes.ok, true);
+
+    // Branch with .pdf data file committed with --no-verify fails
+    branchWithCommit(dir, 'scheduler/p-1--sp-pdf', 'dump.pdf', 'add pdf');
+    const pdfRes = await b.checkLeak(dir, 'scheduler/p-1--sp-pdf', { hooksDir });
+    assert.equal(pdfRes.ok, false);
+    assert.match(pdfRes.reason, /data file \(\.pdf\)/);
+
+    // Branch with planted secret in commit message fails
+    branchWithCommit(dir, 'scheduler/p-1--sp-msg', 'm.txt', 'PLANTED_SECRET');
+    const msgRes = await b.checkLeak(dir, 'scheduler/p-1--sp-msg', { hooksDir });
+    assert.equal(msgRes.ok, false);
+    assert.match(msgRes.reason, /planted secret/);
+
+    // leak-check.email mismatch fails
+    g(dir, 'config', 'leak-check.email', 'expected@example.com');
+    const emailRes = await b.checkLeak(dir, 'scheduler/p-1--sp-clean', { hooksDir });
+    assert.equal(emailRes.ok, false);
+    assert.match(emailRes.reason, /leak-check\.email/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(hooksDir, { recursive: true, force: true });
+  }
 });

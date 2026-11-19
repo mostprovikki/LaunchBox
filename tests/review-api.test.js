@@ -25,11 +25,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { tmpData, fakeSpawn, fakeBd, extensions } from './helpers.js';
 import { ensureDirs } from '../lib/paths.js';
+import { runHooksDir } from '../lib/run-profile.js';
 import { ensureToken } from '../lib/token.js';
 import { openDb, createProject, setSetting } from '../lib/db.js';
 import { createBeads } from '../lib/beads.js';
@@ -433,6 +434,38 @@ test('merge: refuses with 409 ref-tampered BEFORE approve() when refTampered mar
   const r = await call(base(), 'POST', `${branchesPath(p.id)}/r--sp-1/merge`, {});
   assert.equal(r.status, 409);
   assert.equal(r.body.code, 'ref-tampered');
+  assert.equal(approval.asked.length, 0, 'refused BEFORE approve()');
+  assert.equal(mainCount(dir), 1, 'main untouched');
+});
+
+test('GET branches marks leakBlocked and POST merge refuses 409 leak-check BEFORE approve()', async (t) => {
+  const dir = repo();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const { db, server, base, close, approval } = await boot();
+  t.after(() => close());
+  void server;
+  branchWithCommit(dir, 'scheduler/r--sp-leak', 'secret.pdf', 'bypassed hook');
+  const p = register(db, dir);
+
+  const lcDir = join(runHooksDir(p.id), 'leak-check');
+  mkdirSync(lcDir, { recursive: true });
+  writeFileSync(join(lcDir, 'leak-check.sh'), [
+    '#!/bin/sh',
+    'if git diff --cached --name-only | grep -q "\\.pdf$"; then',
+    '  echo "data file (.pdf) refused" >&2',
+    '  exit 1',
+    'fi',
+  ].join('\n'));
+
+  const list = await call(base(), 'GET', branchesPath(p.id));
+  assert.equal(list.status, 200);
+  const row = list.body.branches.find((b) => b.branch === 'scheduler/r--sp-leak');
+  assert.ok(row);
+  assert.match(row.leakBlocked, /data file \(\.pdf\) refused/);
+
+  const merge = await call(base(), 'POST', `${branchesPath(p.id)}/r--sp-leak/merge`, {});
+  assert.equal(merge.status, 409);
+  assert.equal(merge.body.code, 'leak-check');
   assert.equal(approval.asked.length, 0, 'refused BEFORE approve()');
   assert.equal(mainCount(dir), 1, 'main untouched');
 });
