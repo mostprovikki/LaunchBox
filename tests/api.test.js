@@ -2379,3 +2379,21 @@ test('activation copies the project\'s leak-check into a daemon-owned hooks dir 
   const paused = await req(p.base(), 'PUT', `/api/projects/${proj.id}`, { state: 'paused' });
   assert.equal('runHooks' in paused.body, false, 'pausing copies nothing');
 });
+
+test('a settings save with one bad key writes none of the good ones', async (t) => {
+  const { db, server, base } = await boot();
+  t.after(() => server.close());
+  const beforePoll = getSetting(db, 'usagePollSec');
+  const beforeReserve = getSetting(db, 'reserveFiveHourPct');
+
+  for (const bad of [
+    { usagePollSec: 120, reserveFiveHourPct: 10, beadsPollSec: 1 },
+    { usagePollSec: 120, reserveFiveHourPct: 10, extensions: { nope: {} } },
+    { usagePollSec: 120, reserveFiveHourPct: 10, softGraceMs: 5 },
+  ]) {
+    const r = await req(base(), 'PUT', '/api/settings', bad);
+    assert.equal(r.status, 400, JSON.stringify(bad));
+    assert.equal(getSetting(db, 'usagePollSec'), beforePoll, JSON.stringify(bad));
+    assert.equal(getSetting(db, 'reserveFiveHourPct'), beforeReserve, JSON.stringify(bad));
+  }
+});
