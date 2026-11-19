@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import { loadExtensions, manifest, validateFields } from '../lib/extensions.js';
 import template from '../extensions/_template/index.js';
 import { extensions, tmpData, tmpDir } from './helpers.js';
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { readFileSync, mkdirSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { resumeShellCommand } from '../extensions/claude/index.js';
 import { runHooksDir, installRunHooks } from '../lib/run-profile.js';
 
 // A fresh data dir with project p1's trusted hooks in it, as activation leaves it.
@@ -205,4 +208,17 @@ test('a bead run forwards _wtPath to runSettings when set, and falls back to job
   }, { setting });
   const fbSettings = JSON.parse(fallback.args[fallback.args.indexOf('--settings') + 1]);
   assert.ok(fbSettings.sandbox.filesystem.denyWrite.includes('/wt-fb/.git'));
+});
+
+test('resume: a cwd holding $(...) is a path, never a command', () => {
+  const root = tmpDir('cs-resume-');
+  const dir = join(root, 'x$(touch pwned)');
+  mkdirSync(dir);
+  const cmd = resumeShellCommand(dir, '/usr/bin/true', 'abc-123');
+  execFileSync('/bin/zsh', ['-c', cmd], { cwd: root });
+  assert.equal(existsSync(join(root, 'pwned')), false, 'the substitution must not run');
+});
+
+test('resume: a cwd that is not a directory is refused', () => {
+  assert.throws(() => resumeShellCommand('/nonexistent/x', 'claude', 'abc'), /not an existing directory/);
 });

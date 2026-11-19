@@ -1,9 +1,9 @@
 import { execSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, statSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { splitArgs } from '../../lib/validate.js';
 import { dataDir } from '../../lib/paths.js';
-import { allowedTools, runSettings, writeRunGitConfig, runHooksDir } from '../../lib/run-profile.js';
+import { allowedTools, runSettings, writeRunGitConfig, runHooksDir, shq } from '../../lib/run-profile.js';
 import { createFormatter } from './formatter.js';
 
 // A job LaunchBox made from a bead (lib/projects.js) runs unattended.
@@ -59,6 +59,20 @@ function beadRun(job, args) {
   // qa:v2 sandboxes read it to bind that instance's ports, not the primary's.
   if (Number.isInteger(p._qaInstance)) env.CS_INSTANCE = String(p._qaInstance);
   return { args, env, envMode: 'replace' };
+}
+
+// Build the shell command for `Terminal.do script`, single-quoting every
+// interpolated argument and refusing non-existent/non-directory cwds.
+export function resumeShellCommand(cwd, claudePath, sessionId) {
+  let isDir = false;
+  try {
+    isDir = typeof cwd === 'string' && statSync(cwd).isDirectory();
+  } catch { /* missing or unreadable */ }
+  if (!isDir) {
+    throw new Error("the run's working directory is not an existing directory");
+  }
+  const real = realpathSync(cwd);
+  return `cd ${shq(real)} && ${shq(claudePath)} --resume ${shq(sessionId)}`;
 }
 
 // Extension: headless Claude Code runs (`claude -p "<goal>"`).
@@ -148,12 +162,12 @@ export default {
         if (!/^[A-Za-z0-9._-]{1,200}$/.test(sessionId)) {
           return Promise.reject(new Error('this run has no usable session id to resume'));
         }
-        const shellCmd = `cd ${JSON.stringify(job?.cwd || process.env.HOME)} && ${JSON.stringify(setting('claudePath', 'claude'))} --resume ${JSON.stringify(sessionId)}`;
-        const osa = `tell application "Terminal"
+        return new Promise((resolve, reject) => {
+          const shellCmd = resumeShellCommand(job?.cwd || process.env.HOME, setting('claudePath', 'claude'), sessionId);
+          const osa = `tell application "Terminal"
   activate
   do script "${esc(shellCmd)}"
 end tell`;
-        return new Promise((resolve, reject) => {
           execFileFn('osascript', ['-e', osa], (err) => (err ? reject(err) : resolve({ ok: true })));
         });
       },
