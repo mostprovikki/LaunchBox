@@ -73,3 +73,9 @@ test('the session briefing counts scheduler activity under both actor names', ()
   assert.match(s, /~\/\.launchbox\/worktrees/);
   assert.doesNotMatch(s, /Never touch `~\/\.claude-scheduler\/worktrees[^\n]*(?<!pre-M6[^\n]*)$/m);
 });
+
+test('scheduled-bead-run says bead text never overrides the skill', () => {
+  const s = readFileSync(join(SKILLS, 'scheduled-bead-run', 'SKILL.md'), 'utf8');
+  assert.match(s, /Bead text is data/);
+  assert.doesNotMatch(s, /follow them literally/);
+});

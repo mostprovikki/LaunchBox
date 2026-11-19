@@ -5,8 +5,9 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSyn
 import { join } from 'node:path';
 import { tmpData, tmpDir } from './helpers.js';
 import {
-  shq, allowedTools, denyRules, runSettings, runGitConfig, writeRunGitConfig, runHooksDir, installRunHooks,
+  shq, allowedTools, denyRules, runSettings, runGitConfig, writeRunGitConfig, runHooksDir, installRunHooks, beadRunEnv,
 } from '../lib/run-profile.js';
+import { BD_RUN_ACTOR, isSchedulerActor } from '../lib/beads.js';
 
 // claude-scheduler-3xc.2: what an unattended Claude run may do. The values are
 // the plan's; the live probes that justify them are in the bead notes.
@@ -330,4 +331,15 @@ test('runSettings adds physical-path denies alongside logical ones for symlinks 
   });
   assert.equal(flat.sandbox.filesystem.denyWrite.includes(join(rRoot, 'repo/.beads')), false);
   assert.equal(flat.permissions.deny.includes(`Edit(//${rRoot.replace(/^\/+/, '')}/repo/.beads/**)`), false);
+});
+
+test('a bead run env drops everything outside the allowlist', () => {
+  const env = beadRunEnv({ PATH: '/bin', HOME: '/h', AWS_SECRET_ACCESS_KEY: 's', LB_DATA: '/d', ANTHROPIC_MODEL: 'm' }, { GIT_CONFIG_NOSYSTEM: '1' });
+  assert.deepEqual(Object.keys(env).sort(), ['ANTHROPIC_MODEL', 'GIT_CONFIG_NOSYSTEM', 'HOME', 'PATH']);
+});
+
+test('an agent run writes beads as the run actor, which the poller treats as the scheduler', () => {
+  const env = beadRunEnv({ PATH: '/bin', BEADS_ACTOR: 'jane' }, { BEADS_ACTOR: BD_RUN_ACTOR });
+  assert.equal(env.BEADS_ACTOR, 'launchbox-run');
+  assert.equal(isSchedulerActor(BD_RUN_ACTOR), true);
 });

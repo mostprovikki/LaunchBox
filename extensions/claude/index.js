@@ -3,7 +3,8 @@ import { existsSync, statSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { splitArgs } from '../../lib/validate.js';
 import { dataDir } from '../../lib/paths.js';
-import { allowedTools, runSettings, writeRunGitConfig, runHooksDir, shq } from '../../lib/run-profile.js';
+import { BD_RUN_ACTOR } from '../../lib/beads.js';
+import { allowedTools, beadRunEnv, runSettings, writeRunGitConfig, runHooksDir, shq } from '../../lib/run-profile.js';
 import { createFormatter } from './formatter.js';
 
 // A job LaunchBox made from a bead (lib/projects.js) runs unattended.
@@ -45,19 +46,17 @@ function beadRun(job, args) {
     '--permission-mode', mode, ...(mode !== 'dontAsk' ? ['--permission-prompts', 'none'] : []),
     '--settings', JSON.stringify(runSettings(ctx)),
     '--allowedTools', ...allowedTools({ permMode: p.permMode, projectPath: p._projectPath, beadId: p._beadId, gates: p._gates ?? null }));
-  // Until Task 6 narrows it, the daemon env minus what must not leak through.
-  // GIT_* goes too (review M6): a GIT_DIR, GIT_CONFIG_PARAMETERS or extra
-  // GIT_CONFIG_KEY_n from the daemon's env would undo the git vars below.
-  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_') && k !== 'CS_INSTANCE'));
-  Object.assign(env, {
+  const extra = {
     GIT_CONFIG_GLOBAL: writeRunGitConfig(job.id, p._gitIdentity),
     GIT_CONFIG_NOSYSTEM: '1',
     // Overrides any core.hooksPath in the repo's own config (`.beads/hooks`).
     GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.hooksPath', GIT_CONFIG_VALUE_0: hooks,
-  });
+    BEADS_ACTOR: BD_RUN_ACTOR,
+  };
   // A bead run's QA instance slot (lib/projects.js, claude-scheduler-9u2): its
   // qa:v2 sandboxes read it to bind that instance's ports, not the primary's.
-  if (Number.isInteger(p._qaInstance)) env.CS_INSTANCE = String(p._qaInstance);
+  if (Number.isInteger(p._qaInstance)) extra.CS_INSTANCE = String(p._qaInstance);
+  const env = beadRunEnv(process.env, extra);
   return { args, env, envMode: 'replace' };
 }
 
