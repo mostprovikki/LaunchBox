@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpData } from './helpers.js';
 import { homedir } from 'node:os';
-import { dataDir, defaultDataDir, logsDir, dbPath, ensureDirs, env, legacyDataDir, explicitDataDir } from '../lib/paths.js';
+import { dataDir, defaultDataDir, logsDir, dbPath, ensureDirs, hardenDataFiles, env, legacyDataDir, explicitDataDir } from '../lib/paths.js';
 
 test('paths respect CS_DATA and ensureDirs creates logs dir', () => {
   const dir = tmpData();
@@ -72,4 +72,23 @@ test('defaultDataDir ignores LB_DATA/CS_DATA (migrate target)', () => {
     delete process.env.LB_DATA;
     if (saved !== undefined) process.env.LB_HOME = saved; else delete process.env.LB_HOME;
   }
+});
+
+test('ensureDirs tightens an existing 0755 data dir to 0700', () => {
+  const dir = tmpData();
+  mkdirSync(dir, { recursive: true, mode: 0o755 });
+  chmodSync(dir, 0o755);
+  ensureDirs();
+  assert.equal(statSync(dir).mode & 0o777, 0o700);
+  assert.equal(statSync(logsDir()).mode & 0o777, 0o700);
+});
+
+test('hardenDataFiles makes the db 0600', () => {
+  const dir = tmpData();
+  ensureDirs();
+  const db = dbPath();
+  writeFileSync(db, 'sqlite');
+  chmodSync(db, 0o644);
+  hardenDataFiles();
+  assert.equal(statSync(db).mode & 0o777, 0o600);
 });

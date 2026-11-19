@@ -5,7 +5,7 @@ import { join, dirname, isAbsolute, resolve as resolvePath } from 'node:path';
 import { homedir } from 'node:os';
 import { createHash, randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { ensureDirs, dbPath, dataDir, legacyDataDir, explicitDataDir, worktreesDir, PORT_BASE, env } from './lib/paths.js';
+import { ensureDirs, hardenDataFiles, dbPath, dataDir, legacyDataDir, explicitDataDir, worktreesDir, PORT_BASE, env } from './lib/paths.js';
 import { legacyInstallBlocks } from './lib/startup-guard.js';
 import { ensureToken, tokenMatches } from './lib/token.js';
 import { createApproval, APPROVAL_CODES } from './lib/approval.js';
@@ -2417,6 +2417,7 @@ export async function main() {
   if (blocked) { console.error(blocked); process.exit(1); }
   ensureDirs();
   const db = openDb(dbPath());
+  hardenDataFiles();
   failOrphanRuns(db);
   const extensions = await loadExtensions();
   for (const ext of extensions.values()) {

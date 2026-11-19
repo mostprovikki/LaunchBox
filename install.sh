@@ -64,6 +64,7 @@ cat > "$PLIST" <<EOF
   <key>KeepAlive</key><true/>
   <key>StandardOutPath</key><string>$DATA/daemon.log</string>
   <key>StandardErrorPath</key><string>$DATA/daemon.log</string>
+  <key>Umask</key><integer>63</integer>
 </dict>
 </plist>
 EOF

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
 import { tmpData, validJob, fakeSpawn, sleep, extensions } from './helpers.js';
@@ -787,4 +787,15 @@ test('a replace-mode spec env is the whole child env', () => {
   } finally {
     delete process.env.LB_TEST_SECRET;
   }
+});
+
+test('a run log is created 0600', async () => {
+  const { db, spawnFn, runner } = setup();
+  const job = createJob(db, validJob({ type: 'command', prompt: null, command: 'echo hi' }));
+  const run = runner.start(job, 'manual');
+  const call = spawnFn.calls[0];
+  call.child.emit('close', 0);
+  await sleep(30);
+  const done = getRun(db, run.id);
+  assert.equal(statSync(done.logPath).mode & 0o777, 0o600);
 });
