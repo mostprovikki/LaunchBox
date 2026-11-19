@@ -207,3 +207,37 @@ test('checkLeak: runs trusted leak-check.sh over base..branch diff + messages, c
     rmSync(hooksDir, { recursive: true, force: true });
   }
 });
+
+test('sensitivePaths lists hook and Claude config changes only', async () => {
+  const dir = repo();
+  try {
+    const b = createBranches();
+    g(dir, 'checkout', '-q', '-b', 'scheduler/p-1--sp-1');
+    mkdirSync(join(dir, '.claude'), { recursive: true });
+    writeFileSync(join(dir, '.claude/settings.json'), 'x\n');
+    g(dir, 'add', '.claude/settings.json');
+    g(dir, 'commit', '-q', '-m', 'touch claude settings');
+    writeFileSync(join(dir, 'b.txt'), 'b\n');
+    g(dir, 'add', 'b.txt');
+    g(dir, 'commit', '-q', '-m', 'touch normal file');
+    g(dir, 'checkout', '-q', 'main');
+
+    assert.deepEqual(await b.sensitivePaths(dir, 'scheduler/p-1--sp-1'), ['.claude/settings.json']);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a script a tracked hook runs is sensitive too', async () => {
+  const dir = repo();
+  try {
+    const b = createBranches();
+    mkdirSync(join(dir, '.beads/hooks'), { recursive: true });
+    mkdirSync(join(dir, 'tools'), { recursive: true });
+    writeFileSync(join(dir, '.beads/hooks/pre-commit'), '#!/bin/sh\nnode tools/check.mjs\n');
+    writeFileSync(join(dir, 'tools/check.mjs'), 'process.exit(0);\n');
+    g(dir, 'add', '.beads/hooks/pre-commit', 'tools/check.mjs');
+    g(dir, 'commit', '-q', '-m', 'add hook and script');
+
+    branchWithCommit(dir, 'scheduler/p-1--sp-hook-target', 'tools/check.mjs', 'edit script');
+    assert.deepEqual(await b.sensitivePaths(dir, 'scheduler/p-1--sp-hook-target'), ['tools/check.mjs']);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

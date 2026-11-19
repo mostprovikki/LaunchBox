@@ -469,3 +469,26 @@ test('GET branches marks leakBlocked and POST merge refuses 409 leak-check BEFOR
   assert.equal(approval.asked.length, 0, 'refused BEFORE approve()');
   assert.equal(mainCount(dir), 1, 'main untouched');
 });
+
+test('a merge of a branch touching .beads/hooks is refused before any dialog', async (t) => {
+  const dir = repo();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const { db, server, base, close, approval } = await boot();
+  t.after(() => close());
+  void server;
+  g(dir, 'checkout', '-q', '-b', 'scheduler/r--sp-hook');
+  mkdirSync(join(dir, '.beads/hooks'), { recursive: true });
+  writeFileSync(join(dir, '.beads/hooks/pre-commit'), '#!/bin/sh\necho pwn\n');
+  g(dir, 'add', '.beads/hooks/pre-commit');
+  g(dir, 'commit', '-q', '-m', 'touch hook');
+  g(dir, 'checkout', '-q', 'main');
+  const p = register(db, dir);
+
+  const r = await call(base(), 'POST', `${branchesPath(p.id)}/r--sp-hook/merge`, {});
+  assert.equal(r.status, 409);
+  assert.equal(r.body.code, 'sensitive-paths');
+  assert.deepEqual(r.body.paths, ['.beads/hooks/pre-commit']);
+  assert.match(r.body.error, /files that run code on your machine/);
+  assert.equal(approval.asked.length, 0, 'refused BEFORE approve()');
+  assert.equal(mainCount(dir), 1, 'main untouched');
+});

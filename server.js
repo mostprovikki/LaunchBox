@@ -1979,6 +1979,22 @@ export function createApp({
         error: 'a bead run moved protected git refs in this repo; inspect and clear the warning before merging',
       });
     }
+    if (branches.sensitivePaths) {
+      let paths;
+      try {
+        paths = await branches.sensitivePaths(project.path, branch);
+      } catch (err) {
+        const status = err?.code === 'unknown-branch' ? 404 : 502;
+        return res.status(status).json({ error: err?.message ?? String(err), code: err?.code ?? null });
+      }
+      if (paths.length > 0) {
+        return res.status(409).json({
+          code: 'sensitive-paths',
+          paths,
+          error: `this branch changes files that run code on your machine (${paths.join(', ')}); review and merge it by hand`,
+        });
+      }
+    }
     if (branches.checkLeak) {
       let leak;
       try {
