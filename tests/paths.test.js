@@ -87,8 +87,9 @@ test('hardenDataFiles makes the db 0600', () => {
   const dir = tmpData();
   ensureDirs();
   const db = dbPath();
-  writeFileSync(db, 'sqlite');
-  chmodSync(db, 0o644);
+  // Every file the daemon keeps there: the db, its WAL pair and the daemon log.
+  const files = [db, `${db}-wal`, `${db}-shm`, join(dataDir(), 'daemon.log')];
+  for (const f of files) { writeFileSync(f, 'x'); chmodSync(f, 0o644); }
   hardenDataFiles();
-  assert.equal(statSync(db).mode & 0o777, 0o600);
+  for (const f of files) assert.equal(statSync(f).mode & 0o777, 0o600, f);
 });
