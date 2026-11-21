@@ -31,14 +31,14 @@ function fakeBranches(byPath = {}) {
   };
 }
 
-async function boot({ branches = fakeBranches() } = {}) {
+async function boot({ branches = fakeBranches(), projects } = {}) {
   const dir = tmpData();
   ensureDirs();
   const db = openDb(join(dir, 'test.db'));
   const runner = createRunner({ db, extensions, spawnFn: fakeSpawn(), notifyFn: () => {} });
   const scheduler = createScheduler({ db, runner });
   currentToken = ensureToken();
-  const app = createApp({ db, runner, scheduler, extensions, awake: null, branches, token: currentToken });
+  const app = createApp({ db, runner, scheduler, extensions, awake: null, branches, token: currentToken, ...(projects ? { projects } : {}) });
   const server = app.listen(0, '127.0.0.1');
   await new Promise((r) => server.once('listening', r));
   return { db, server, base: () => `http://127.0.0.1:${server.address().port}` };
@@ -237,3 +237,52 @@ test('titles: a waiting row carries the title of its bead; a branch with no job 
   assert.equal(by['rp-1'], 'Waiting bead title');
   assert.equal(by['rp-9'], null);
 });
+
+// --- claude-scheduler-w47: stale and duplicate rows ---------------------------
+// A bead closed, deferred or claimed in bd outside LaunchBox kept its
+// handed-back row forever, and a bead with a waiting branch was listed twice.
+// The live Inbox read 25 with 10 real items. Owner decision 2026-11-21: keep a
+// handed-back row only while the bead is in its project's last `bd ready`
+// snapshot (the poller already has it), and show a waiting+handed-back bead once.
+const readySnapshot = (byProject) => ({ readyIdsFor: (id) => (id in byProject ? new Set(byProject[id]) : null) });
+
+test('w47: a handed-back bead missing from its project\'s last ready snapshot is not listed', async (t) => {
+  const snap = {};
+  const { db, server, base } = await boot({ projects: readySnapshot(snap) });
+  t.after(() => server.close());
+  const p = register(db, 'alpha', '/repo/alpha');
+  beadRun(db, beadJob(db, p, 'alpha-1'), { outcome: 'handed-back' }); // since closed in bd
+  beadRun(db, beadJob(db, p, 'alpha-2'), { outcome: 'stranded' });
+  beadRun(db, beadJob(db, p, 'alpha-3'), { outcome: 'handed-back' });
+  snap[p.id] = ['alpha-3', 'alpha-9'];
+  const r = await req(base(), '/api/v2/inbox');
+  assert.deepEqual(r.body.handedBack.map((h) => h.beadId), ['alpha-3']);
+  assert.equal(r.body.count, 1);
+});
+
+test('w47: a project never polled keeps its handed-back rows (no snapshot is not "nothing ready")', async (t) => {
+  const { db, server, base } = await boot({ projects: readySnapshot({}) });
+  t.after(() => server.close());
+  const p = register(db, 'alpha', '/repo/alpha');
+  beadRun(db, beadJob(db, p, 'alpha-1'), { outcome: 'handed-back' });
+  const r = await req(base(), '/api/v2/inbox');
+  assert.deepEqual(r.body.handedBack.map((h) => h.beadId), ['alpha-1']);
+});
+
+test('w47: a bead both waiting and handed back is listed once, under waiting, carrying the hand-back', async (t) => {
+  const branches = fakeBranches({ '/repo/alpha': ['scheduler/alpha-abc--alpha-7', 'scheduler/alpha-abc--alpha-8'] });
+  const { db, server, base } = await boot({ branches });
+  t.after(() => server.close());
+  const p = register(db, 'alpha', '/repo/alpha');
+  const run = beadRun(db, beadJob(db, p, 'alpha-7'), { outcome: 'handed-back', status: 'fail', resultText: 'gates red on main' });
+  beadRun(db, beadJob(db, p, 'alpha-1'), { outcome: 'handed-back' });
+  const r = await req(base(), '/api/v2/inbox');
+  assert.deepEqual(r.body.handedBack.map((h) => h.beadId), ['alpha-1'], 'alpha-7 is not repeated under handed back');
+  const w7 = r.body.waiting.find((w) => w.beadId === 'alpha-7');
+  assert.deepEqual(w7.handedBack, {
+    kind: 'handed-back', runId: run.id, finishedAt: run.finishedAt, status: 'fail', reason: 'gates red on main',
+  });
+  assert.equal(r.body.waiting.find((w) => w.beadId === 'alpha-8').handedBack, undefined);
+  assert.equal(r.body.count, 3, 'two branches + one other hand-back');
+});
+

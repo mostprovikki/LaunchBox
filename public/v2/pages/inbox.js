@@ -104,6 +104,8 @@ export default async function inbox() {
         item.reason
           ? el('p', { class: 'snippet ibx-reason' }, `“${item.reason}”`)
           : el('p', { class: 't-meta ibx-reason' }, 'No closing message was recorded for this run.'),
+        // w47: the hand-back's own closing words, for a waiting branch that has one.
+        item.handBackReason ? el('p', { class: 'snippet ibx-reason' }, `“${item.handBackReason}”`) : null,
         el('div', { class: 'actionbar' }, acts),
         el('div', { class: 'ibx-keys t-meta' },
           canHold(item) ? 'Keys: ↑↓ move · Enter log · L log · H hold' : 'Keys: ↑↓ move · Enter review'),
@@ -166,6 +168,12 @@ export default async function inbox() {
             'data-key': item.key, onclick: () => select(i),
           }, [
             el('span', { class: `state state--${item.pill.cls}` }, [el('span', { class: 'state__dot' }), item.pill.label]),
+            // w47: a hand-back on a waiting branch rides along as a tag; hover reads why.
+            // Native title, not data-tip: .ibx-list is overflow:hidden and clipped
+            // the CSS tip on rows near its edge (measured in Chrome).
+            ...item.tags.flatMap((t) => ['\u2002', el('span', { class: `state state--${t.cls}`, title: t.tip }, [
+              el('span', { class: 'state__dot' }), t.label,
+            ])]),
             el('div', {}, el('b', {}, item.title)),
             el('div', { class: 't-meta' }, item.meta),
           ]);

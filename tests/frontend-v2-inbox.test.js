@@ -328,3 +328,45 @@ test('nav badge: equals /api/v2/inbox count, hidden at 0, and the link is update
   assert.equal(document.activeElement, link, 'focus survives the poll');
   assert.equal(badge.hidden, true, 'hidden at 0');
 });
+
+// --- claude-scheduler-w47: a bead both waiting and handed back -------------
+// The API now lists it once, under waiting, with `handedBack` attached. The row
+// keeps its merge pill and gains a "handed back" tag whose hover is the reason;
+// the detail adds one fact. Nothing else moves (design-gate note on the bead).
+const WAITING_HB = {
+  ...WAITING,
+  handedBack: { kind: 'handed-back', runId: 'run-hb-9', finishedAt: '2026-09-30T08:05:00.000Z', status: 'fail', reason: 'gates red on main: nue5' },
+};
+
+test('w47 logic: a waiting branch whose bead was handed back carries a tag and a Last run fact', async () => {
+  const { toItem } = await logic();
+  const item = toItem(WAITING_HB, 'waiting');
+  assert.equal(item.pill.label, 'merge', 'the branch is still the thing to act on');
+  assert.deepEqual(item.tags, [{ cls: 'warn', label: 'handed back', tip: 'gates red on main: nue5' }]);
+  const last = item.facts.find(([n]) => n === 'Last run');
+  assert.match(last[1], /^handed back \d{2}:\d{2} · run ended /);
+  assert.deepEqual(toItem(WAITING, 'waiting').tags, [], 'an ordinary branch has no tag');
+  assert.deepEqual(toItem(HANDED, 'handedBack').tags, []);
+  const noWords = toItem({ ...WAITING_HB, handedBack: { ...WAITING_HB.handedBack, status: 'ok', reason: null } }, 'waiting');
+  assert.equal(noWords.tags[0].tip, 'no completion marker', 'no closing words: the tip says why instead');
+});
+
+test('w47 page: the row shows merge then a hovered "handed back" tag; the detail lists Last run', async () => {
+  mountDom({ inbox: { ...INBOX, count: 3, waiting: [WAITING_HB] } });
+  const inbox = await loadPage();
+  await inbox(new URLSearchParams());
+  const [w] = options();
+  const pills = [...w.querySelectorAll('.state')];
+  assert.deepEqual(pills.map((p) => p.textContent), ['merge', 'handed back']);
+  assert.match(pills[1].className, /state--warn/);
+  // Native title, not data-tip: the list card is overflow:hidden, and a CSS tip
+  // on a row near its edge was measured clipped in Chrome (w47 live check).
+  assert.equal(pills[1].getAttribute('title'), 'gates red on main: nue5');
+  assert.equal(pills[1].hasAttribute('data-tip'), false);
+  w.click();
+  const names = [...detail().querySelectorAll('.defrow__n')].map((n) => n.textContent);
+  assert.deepEqual(names, ['Project', 'Bead', 'Branch', 'Why', 'Last run']);
+  // The tag is not focusable, so the selected item's detail quotes the reason too.
+  const quotes = [...detail().querySelectorAll('.ibx-reason')].map((q) => q.textContent);
+  assert.ok(quotes.includes('“gates red on main: nue5”'), quotes.join(' | '));
+});

@@ -2123,3 +2123,19 @@ test('guard-skipped and stopped runs do not count toward the retry cap', async (
   assert.equal(runner.starts.length, startsBefore, 'three real attempts, skips ignored: capped');
   assert.match(capped.skipped[0].reason, /handed back 3 times/);
 });
+
+// claude-scheduler-w47: the Inbox reads the ids behind the ready count, so a
+// handed-back bead closed or deferred in bd outside LaunchBox drops off.
+test('readyIdsFor is null before the first poll, then the ids the last poll saw', async () => {
+  const { db, project, runner, beads } = setup({
+    bdHandlers: {
+      ready: { stdout: JSON.stringify([bdReadyRow({ id: 'sp-1', labels: ['unattended'] }), bdReadyRow({ id: 'sp-2', labels: ['unattended'] })]) },
+      show: { stdout: JSON.stringify([bdReadyRow({ id: 'sp-1', labels: ['unattended'] })]) },
+      update: { stdout: JSON.stringify([bdReadyRow({ id: 'sp-1' })]) },
+    },
+  });
+  const projects = createProjects({ db, beads, runner });
+  assert.equal(projects.readyIdsFor(project.id), null, 'never polled: no snapshot, not an empty one');
+  await projects.pollProject(project.id);
+  assert.deepEqual([...projects.readyIdsFor(project.id)].sort(), ['sp-1', 'sp-2']);
+});

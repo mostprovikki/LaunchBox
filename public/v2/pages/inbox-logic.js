@@ -49,6 +49,23 @@ function whyFor(kind, row) {
   return 'no completion marker';
 }
 
+// claude-scheduler-w47: a bead both waiting and handed back arrives once, as a
+// waiting row with `handedBack` attached. The branch keeps the primary pill;
+// the hand-back becomes a tag whose hover carries the closing words.
+const TIP_CHARS = 240;
+const tipText = (text) => (text.length > TIP_CHARS ? `…${text.slice(-TIP_CHARS)}` : text);
+
+function handBackTag(hb) {
+  const kind = hb.kind === 'stranded' ? 'stranded' : 'handed-back';
+  const why = whyFor(kind, hb);
+  return {
+    tag: kind === 'stranded'
+      ? { cls: 'bad', label: 'stranded', tip: hb.reason ? tipText(hb.reason) : why }
+      : { cls: 'warn', label: 'handed back', tip: hb.reason ? tipText(hb.reason) : why },
+    fact: ['Last run', [kind === 'stranded' ? 'stranded' : 'handed back', clock(hb.finishedAt)].filter(Boolean).join(' ') + ` · ${why}`],
+  };
+}
+
 /** One API row → the item the page renders. `from` is 'waiting' | 'handedBack'. */
 export function toItem(row, from, waitingRows = []) {
   const kind = from === 'waiting' ? 'waiting' : (row.kind === 'stranded' ? 'stranded' : 'handed-back');
@@ -67,6 +84,7 @@ export function toItem(row, from, waitingRows = []) {
     reason = row.reason ?? null;
     title = row.title ?? shortBeadId(row.beadId);
   }
+  const hb = kind === 'waiting' && row.handedBack ? handBackTag(row.handedBack) : null;
   return {
     key: kind === 'waiting' ? `w:${row.projectId}:${row.branch}` : `h:${row.projectId}:${row.beadId}`,
     kind,
@@ -76,11 +94,14 @@ export function toItem(row, from, waitingRows = []) {
     title,
     meta: [project, time ?? (kind === 'waiting' ? commits(row.ahead) : null)].filter(Boolean).join(' · '),
     pill: pillFor(kind, row.status),
+    tags: hb ? [hb.tag] : [],
+    handBackReason: (kind === 'waiting' && row.handedBack?.reason) || null,
     facts: [
       ['Project', project],
       ['Bead', shortBeadId(row.beadId) || '—'],
       ['Branch', branch],
       ['Why', whyFor(kind, row)],
+      ...(hb ? [hb.fact] : []),
     ],
     why: whyFor(kind, row),
     reason,
