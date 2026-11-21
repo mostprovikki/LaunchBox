@@ -587,6 +587,12 @@ export function createApp({
    * "LaunchBox is trying to ", so it must read as the rest of that sentence and
    * name the specific thing being approved.
    */
+  // claude-scheduler-3xc.7. A sandboxed bead run can reach loopback (the gates'
+  // port binds need allowLocalBinding, which also admits connect), so the grace
+  // window a human earned is never extended while any bead run is live.
+  const beadRunActive = () => listRuns(db, { status: 'running', limit: 500 })
+    .some((r) => getJob(db, r.jobId)?.params?._beadId);
+
   async function approve(req, res, { action, detail, grace = false }) {
     // Not wired (a standalone app, or an embedding) means the layer is absent,
     // exactly like the other optional deps. The *installed* fail-closed case is
@@ -613,7 +619,7 @@ export function createApp({
 
     let out;
     try {
-      out = await approval.request({ action, detail, grace, token: req.csToken });
+      out = await approval.request({ action, detail, grace: grace && !beadRunActive(), token: req.csToken });
     } catch (err) {
       out = { ok: false, code: 'approval_unavailable', message: err?.message ?? String(err) };
     }

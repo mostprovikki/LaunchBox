@@ -2180,6 +2180,47 @@ test('approved: the job is created and the gate was asked exactly once', async (
   assert.equal(approval.asked.length, 1);
 });
 
+// claude-scheduler-3xc.7: a sandboxed bead run can reach loopback (the gates
+// need allowLocalBinding), so the 5-minute grace a human earned must not be
+// rideable while any bead run is live. With no bead run, grace still applies.
+test('job create asks with grace off while a bead run is running', async (t) => {
+  const { server, base, approval, db } = await bootGated({ ok: true });
+  t.after(() => server.close());
+
+  let r = await req(base(), 'POST', '/api/jobs', jobPayload({ name: 'calm' }));
+  assert.equal(r.status, 201);
+  assert.equal(approval.asked.at(-1).grace, true, 'no bead run: the human keeps the grace window');
+
+  // An ordinary job running is not an agent with loopback: grace stays.
+  insertRun(db, { jobId: r.body.id, status: 'running', trigger: 'manual' });
+  r = await req(base(), 'POST', '/api/jobs', jobPayload({ name: 'calm2' }));
+  assert.equal(r.status, 201);
+  assert.equal(approval.asked.at(-1).grace, true, 'a non-bead run keeps grace');
+
+  const bead = createJob(db, {
+    name: 'proj: do the thing',
+    type: 'claude',
+    params: { prompt: 'work on sp-1', permMode: 'acceptEdits', _beadId: 'sp-1', _projectId: 'p1' },
+    schedule: { type: 'once', at: new Date().toISOString() },
+    enabled: false,
+    cwd: tmpdir(),
+  });
+  const run = insertRun(db, { jobId: bead.id, status: 'running', trigger: 'beads' });
+
+  r = await req(base(), 'POST', '/api/jobs', jobPayload({ name: 'during' }));
+  assert.equal(r.status, 201);
+  assert.equal(approval.asked.at(-1).grace, false, 'a live bead run turns grace off');
+
+  r = await req(base(), 'PUT', `/api/jobs/${r.body.id}`, jobPayload({ name: 'during2' }));
+  assert.equal(r.status, 200);
+  assert.equal(approval.asked.at(-1).grace, false, 'job edits too');
+
+  updateRun(db, run.id, { status: 'success', finishedAt: new Date().toISOString() });
+  r = await req(base(), 'POST', '/api/jobs', jobPayload({ name: 'after' }));
+  assert.equal(r.status, 201);
+  assert.equal(approval.asked.at(-1).grace, true, 'grace returns once the bead run ends');
+});
+
 test('every high-power action is gated, including the settings that name a binary', async (t) => {
   const { server, base, approval, db } = await bootGated({ ok: true });
   t.after(() => server.close());
