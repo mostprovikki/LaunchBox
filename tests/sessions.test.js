@@ -538,12 +538,12 @@ import { statSync, utimesSync, readFileSync } from 'node:fs';
 // now() against real file mtimes, so a frozen fake date would make every fixture
 // either eternally live or eternally stale depending on the hour the suite ran.
 // Tests move `nowRef.v` by explicit deltas instead.
-function bootIndex({ activeWindowS = 60, nowRef = { v: Date.now() } } = {}) {
+function bootIndex({ activeWindowS = 60, nowRef = { v: Date.now() }, watchFn } = {}) {
   const dir = tmpData();
   ensureDirs();
   const db = openDb(join(dir, 'test.db'));
   const root = tmpDir('cs-root-');
-  const index = createSessionIndex({ db, root, activeWindowS, now: () => nowRef.v });
+  const index = createSessionIndex({ db, root, activeWindowS, now: () => nowRef.v, ...(watchFn ? { watchFn } : {}) });
   const write = (id, rows, { project = '-Users-me-proj' } = {}) => {
     mkdirSync(join(root, project), { recursive: true });
     const file = join(root, project, `${id}.jsonl`);
@@ -816,8 +816,20 @@ test('cleanupAll clears the cache rows and never touches a session file', async 
   assert.equal(index.list().sessions.length, 1);
 });
 
+// claude-scheduler-3m6. The claim is about event handling: macOS reports an
+// append as 'rename', so the watcher must rescan on ANY event type. It used a
+// real fs.watch, which the bead-run sandbox blocks (no FSEvents), so this repo's
+// own bead runs could never pass gates. An injected watcher pins the same claim
+// everywhere. Production keeps the real fs.watch, with the 15 s ticker behind it.
 test('the watcher rescans on any event type, since macOS reports appends as rename', async () => {
-  const { index, write } = bootIndex();
+  let fire = null;
+  const calls = [];
+  const watchFn = (path, opts, cb) => {
+    calls.push({ path, opts });
+    fire = cb;
+    return { close() {}, on() {} };
+  };
+  const { index, write, root } = bootIndex({ watchFn });
   const file = write('s1', [userRow('one')]);
   await index.scan();
   assert.equal(index.get('s1').prompts, 1);
@@ -825,21 +837,24 @@ test('the watcher rescans on any event type, since macOS reports appends as rena
   const seen = [];
   index.events.on('change', (e) => seen.push(e));
   index.start();
+  const waitFor = async (n) => {
+    // Well inside the 15 s liveness tick, so only the watcher can explain a pass.
+    const deadline = Date.now() + 3000;
+    while (index.get('s1').prompts !== n && Date.now() < deadline) await sleep(50);
+  };
   try {
-    // FSEvents takes a moment to arm after fs.watch returns; appending
-    // immediately made this test pass alone and flake in the full run.
-    await sleep(300);
+    assert.deepEqual(calls, [{ path: root, opts: { recursive: true } }], 'one recursive watch on the root');
+
     appendFileSync(file, JSON.stringify(userRow('two', '2026-07-26T10:05:00.000Z')) + '\n');
+    fire('rename', '-Users-me-proj/s1.jsonl');
+    await waitFor(2);
+    assert.equal(index.get('s1').prompts, 2, "a 'rename' event (how macOS reports an append) rescans");
 
-    // Wait on the condition rather than on a fixed sleep. The debounce is 400ms,
-    // but the point of the assertion is "no poll was needed", not "it happened
-    // within exactly N ms" — a wall-clock guess is what makes watcher tests
-    // flaky on a loaded machine.
-    const deadline = Date.now() + 8000;
-    while (index.get('s1').prompts !== 2 && Date.now() < deadline) await sleep(100);
-
-    assert.equal(index.get('s1').prompts, 2, 'the append was picked up without a poll');
-    assert.ok(seen.length >= 1, 'and a change event was emitted');
+    appendFileSync(file, JSON.stringify(userRow('three', '2026-07-26T10:06:00.000Z')) + '\n');
+    fire('change', '-Users-me-proj/s1.jsonl');
+    await waitFor(3);
+    assert.equal(index.get('s1').prompts, 3, "a 'change' event rescans too");
+    assert.ok(seen.length >= 2, 'and each rescan emitted a change event');
   } finally {
     index.stop();
   }
