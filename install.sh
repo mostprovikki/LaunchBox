@@ -48,26 +48,9 @@ if [ "$(uname)" = "Darwin" ]; then
   fi
 fi
 
-cat > "$PLIST" <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key><string>$LABEL</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>$NODE</string>
-    <string>$TOOL_DIR/server.js</string>
-  </array>
-  <key>WorkingDirectory</key><string>$TOOL_DIR</string>
-  <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><true/>
-  <key>StandardOutPath</key><string>$DATA/daemon.log</string>
-  <key>StandardErrorPath</key><string>$DATA/daemon.log</string>
-  <key>Umask</key><integer>63</integer>
-</dict>
-</plist>
-EOF
+# Built by plutil, not a heredoc: a path with & or < made invalid XML
+# (claude-scheduler-3xc.14). Includes Umask 63 (claude-scheduler-3xc.8).
+zsh "$TOOL_DIR/tools/write-plist.sh" "$PLIST" "$LABEL" "$NODE" "$TOOL_DIR" "$DATA"
 
 # legacy (pre-M6): the old com.claude-scheduler agent reloads at login and fights com.launchbox for the port.
 LEGACY_PLIST="$HOME/Library/LaunchAgents/com.claude-scheduler.plist" # legacy (pre-M6)
