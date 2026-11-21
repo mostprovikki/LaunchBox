@@ -8,6 +8,9 @@ PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 DATA="$HOME/.launchbox"
 NODE="$(command -v node)"
 [ -n "$NODE" ] || { echo "node not found on PATH"; exit 1; }
+# Node 26 or later only (lib/node-version.js); the daemon refuses older anyway.
+"$NODE" -e "process.exit(process.versions.node.split('.')[0] >= 26 ? 0 : 1)" \
+  || { echo "LaunchBox needs Node >= 26; $NODE is $("$NODE" -v). Run nvm use (reads .nvmrc)."; exit 1; }
 
 npm install --omit=dev --no-audit --no-fund
 

@@ -5,6 +5,7 @@ import { join, dirname, isAbsolute, resolve as resolvePath } from 'node:path';
 import { homedir } from 'node:os';
 import { createHash, randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { nodeVersionProblem } from './lib/node-version.js';
 import { ensureDirs, hardenDataFiles, dbPath, dataDir, legacyDataDir, explicitDataDir, worktreesDir, PORT_BASE, env } from './lib/paths.js';
 import { legacyInstallBlocks } from './lib/startup-guard.js';
 import { ensureToken, tokenMatches } from './lib/token.js';
@@ -2453,6 +2454,8 @@ export function createApp({
 }
 
 export async function main() {
+  const nodeProblem = nodeVersionProblem();
+  if (nodeProblem) { console.error(nodeProblem); process.exit(1); }
   const blocked = legacyInstallBlocks({ legacy: legacyDataDir(), current: dataDir(), explicit: explicitDataDir() });
   if (blocked) { console.error(blocked); process.exit(1); }
   ensureDirs();
