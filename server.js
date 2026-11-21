@@ -272,7 +272,7 @@ export const APPROVAL_RESEND_WINDOW_MS = 1000;
 //     OPAQUE origin, so it cannot reach the parent DOM or read the API token.
 // Net: a hostile bead title in someone else's repo can inject script here and
 // reach nothing — no network, no parent document, no credential.
-export const GRAPH_CSP = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; img-src 'none'";
+export const GRAPH_CSP = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; img-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'; sandbox allow-scripts";
 
 // ------------------------------------------------ the graph frame's ticket
 // claude-scheduler-vo4.8. MEASURED, not reasoned — both halves below were

@@ -325,3 +325,16 @@ test('createGraphTickets: bound, single-use, expiring, bounded', () => {
   for (let i = 0; i < 50; i++) seen.add(tickets.mint('p1').ticket);
   assert.equal(seen.size, 50);
 });
+
+test('the graph CSP forbids form posts, base rewrites and foreign framing', () => {
+  const directives = GRAPH_CSP.split(';').map((s) => s.trim());
+  for (const required of [
+    "form-action 'none'",
+    "base-uri 'none'",
+    "frame-ancestors 'self'",
+    'sandbox allow-scripts',
+    "connect-src 'none'",
+  ]) {
+    assert.ok(directives.includes(required), `missing directive: ${required}`);
+  }
+});
