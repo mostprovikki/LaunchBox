@@ -2070,3 +2070,56 @@ test('a bead handed back three times in a row is not retried for a day', async (
   assert.equal(after.started.length, 1);
   assert.equal(runner.starts.length, startsBefore + 1);
 });
+
+// Review of 3xc.9: a guard skip (budget, pause, already running) or a clean
+// intentional stop is not an attempt by the bead. Counting them would let three
+// budget-refused polls lock the top bead for a day, then the next, and so on.
+test('guard-skipped and stopped runs do not count toward the retry cap', async () => {
+  let clock = Date.UTC(2026, 10, 1, 12, 0, 0);
+  const { db, project, runner, beads } = setup({
+    bdHandlers: {
+      ready: { stdout: JSON.stringify([bdReadyRow({ id: 'sp-1', labels: ['unattended'] })]) },
+      show: { stdout: JSON.stringify([bdReadyRow({ id: 'sp-1', labels: ['unattended'] })]) },
+      update: { stdout: JSON.stringify([bdReadyRow({ id: 'sp-1' })]) },
+    },
+  });
+  const projects = createProjects({ db, beads, runner, now: () => clock });
+  const first = await projects.pollProject(project.id);
+  assert.equal(first.started.length, 1);
+  const finished = new Promise((resolve) => projects.events.once('finished', resolve));
+  runner.finish(first.started[0].runId, 'fail');
+  await finished;
+
+  const job = findJobByBead(db, project.id, 'sp-1');
+  db.prepare('DELETE FROM runs WHERE jobId = ?').run(job.id);
+  const seed = (hoursAgo, status, beadOutcome) => {
+    const r = insertRun(db, { jobId: job.id, status, trigger: 'beads' });
+    db.prepare('UPDATE runs SET createdAt = ? WHERE id = ?').run(new Date(clock - hoursAgo * 3600e3).toISOString(), r.id);
+    updateRun(db, r.id, { status, beadOutcome, finishedAt: new Date(clock - hoursAgo * 3600e3 + 60e3).toISOString() });
+  };
+  // Oldest first: an old success (reopened since), two real hand-backs, then
+  // four "not now"s on top of them. Only the newest three attempts count.
+  seed(10, 'success', 'closed');
+  seed(9, 'fail', 'handed-back');
+  seed(8, 'fail', 'handed-back');
+  seed(5, 'skipped', null);
+  seed(4, 'skipped', 'handed-back'); // a guard skip's hand-back still is not an attempt
+  seed(3, 'stopped', null);
+  seed(2, 'skipped', null);
+
+  let startsBefore = runner.starts.length;
+  const notCapped = await projects.pollProject(project.id);
+  assert.equal(runner.starts.length, startsBefore + 1, 'two real attempts are under the cap');
+  assert.equal(notCapped.started.length, 1);
+  const done = new Promise((resolve) => projects.events.once('finished', resolve));
+  runner.finish(notCapped.started[0].runId, 'fail');
+  await done;
+  // The fake runner leaves the row 'running'; record what the real one would.
+  updateRun(db, notCapped.started[0].runId, { status: 'fail', beadOutcome: 'handed-back', finishedAt: new Date(clock).toISOString() });
+
+  // The third real hand-back, with skips interleaved below it, does cap.
+  startsBefore = runner.starts.length;
+  const capped = await projects.pollProject(project.id);
+  assert.equal(runner.starts.length, startsBefore, 'three real attempts, skips ignored: capped');
+  assert.match(capped.skipped[0].reason, /handed back 3 times/);
+});
