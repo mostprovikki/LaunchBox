@@ -2375,8 +2375,13 @@ export function createApp({
 
     // claude-scheduler-3xc.11. These two decide where scheduled agents run.
     // Only an actual change asks: the form resubmits every field on every save,
-    // and the stored-default worktreeRoot reads back as worktreesDir().
-    const storedPaths = { worktreeRoot: worktreeRootSetting(), projectRoots: projectRoots().join('\n') };
+    // and the stored-default worktreeRoot reads back as worktreesDir(). The
+    // stored side is normalised like the submission, so a legacy `~/dev` or a
+    // trailing slash is not mistaken for a change.
+    const storedPaths = {
+      worktreeRoot: expandPath(worktreeRootSetting()),
+      projectRoots: projectRoots().map((p) => expandPath(p)).filter(Boolean).join('\n'),
+    };
     for (const key of ['worktreeRoot', 'projectRoots']) {
       if (!plan.writes.has(key) || plan.writes.get(key) === storedPaths[key]) continue;
       const shown = (v) => String(v || '(none)').replace(/\n/g, ', ');

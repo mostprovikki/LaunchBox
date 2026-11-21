@@ -2278,6 +2278,25 @@ test('an unchanged worktreeRoot in a settings save asks for no approval', async 
   assert.equal(Number(getSetting(db, 'usagePollSec', null)), 900);
 });
 
+// Review of 3xc.11: a value stored before expansion existed (`~/dev`, a trailing
+// slash) is what GET hands the form back. Comparing it raw against the
+// expanded submission would prompt on every save, and a denial would then
+// block saves of unrelated fields.
+test('legacy unexpanded stored paths resubmitted unchanged ask for no approval', async (t) => {
+  const { server, base, approval, db } = await bootGated({ ok: false, code: 'approval_denied' });
+  t.after(() => server.close());
+  const wt = tmpDir('cs-wt-legacy-');
+  setSetting(db, 'projectRoots', '~/dev-legacy, /tmp/roots-legacy/');
+  setSetting(db, 'worktreeRoot', `${wt}/`);
+  const { body: cur } = await req(base(), 'GET', '/api/settings');
+
+  const r = await req(base(), 'PUT', '/api/settings', {
+    worktreeRoot: cur.worktreeRoot, projectRoots: cur.projectRoots, usagePollSec: 900,
+  });
+  assert.equal(r.status, 200);
+  assert.equal(approval.asked.length, 0, 'the same paths, spelled the old way, are not a change');
+});
+
 test('every high-power action is gated, including the settings that name a binary', async (t) => {
   const { server, base, approval, db } = await bootGated({ ok: true });
   t.after(() => server.close());
