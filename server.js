@@ -1352,6 +1352,20 @@ export function createApp({
 
   app.delete('/api/sessions/:id', async (req, res) => {
     if (!needSessions(res)) return;
+    // claude-scheduler-3xc.11. Irreversible, so Touch ID with no grace. Looked
+    // up first so an unknown or running session is refused before anyone is
+    // asked; remove() re-checks liveness against the file's mtime.
+    const row = sessions.get(req.params.id);
+    if (!row) return res.status(404).json({ error: 'not found' });
+    if (row.running) {
+      return res.status(409).json({ error: 'that session is running — stop it before deleting the transcript' });
+    }
+    const title = String(row.customTitle || row.aiTitle || row.firstPrompt || row.id).slice(0, 80);
+    if (!await approve(req, res, {
+      action: 'session.delete',
+      detail: `delete the Claude session transcript “${title}”`,
+      grace: false,
+    })) return;
     const result = await sessions.remove(req.params.id);
     if (!result.ok) return res.status(result.status ?? 400).json({ error: result.error });
     res.json({ ok: true, id: result.id });
@@ -2355,6 +2369,21 @@ export function createApp({
         action: 'settings.executable',
         detail: `change which ${change.label} program your scheduled work runs, from `
           + `\u201c${change.current}\u201d to \u201c${change.next}\u201d`,
+        grace: false,
+      })) return;
+    }
+
+    // claude-scheduler-3xc.11. These two decide where scheduled agents run.
+    // Only an actual change asks: the form resubmits every field on every save,
+    // and the stored-default worktreeRoot reads back as worktreesDir().
+    const storedPaths = { worktreeRoot: worktreeRootSetting(), projectRoots: projectRoots().join('\n') };
+    for (const key of ['worktreeRoot', 'projectRoots']) {
+      if (!plan.writes.has(key) || plan.writes.get(key) === storedPaths[key]) continue;
+      const shown = (v) => String(v || '(none)').replace(/\n/g, ', ');
+      if (!await approve(req, res, {
+        action: 'settings.paths',
+        detail: `change where scheduled agents run: ${key} from “${shown(storedPaths[key])}” `
+          + `to “${shown(plan.writes.get(key))}”`,
         grace: false,
       })) return;
     }

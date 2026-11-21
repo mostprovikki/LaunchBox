@@ -1120,7 +1120,7 @@ function writeSession(root, id, rows, { project = '-Users-me-proj' } = {}) {
   return file;
 }
 
-async function bootWithSessions({ activeWindowS = 60 } = {}) {
+async function bootWithSessions({ activeWindowS = 60, approval = null } = {}) {
   const dir = tmpData();
   ensureDirs();
   const db = openDb(join(dir, 'test.db'));
@@ -1132,7 +1132,7 @@ async function bootWithSessions({ activeWindowS = 60 } = {}) {
   const osaCalls = [];
   currentToken = ensureToken();
   const app = createApp({
-    db, runner, scheduler, extensions, awake: null, sessions, token: currentToken,
+    db, runner, scheduler, extensions, awake: null, sessions, token: currentToken, approval,
     execFileFn: (cmd, args, cb) => { osaCalls.push({ cmd, args }); cb(null); },
   });
   const server = app.listen(0, '127.0.0.1');
@@ -1248,6 +1248,28 @@ test('sessions: delete removes the transcript and 404s on an unknown id', async 
 
   r = await req(s.base(), 'DELETE', '/api/sessions/nope');
   assert.equal(r.status, 404);
+});
+
+// claude-scheduler-3xc.11: deleting a transcript is irreversible, so it needs
+// Touch ID, never a grace window, and a refusal must leave the file in place.
+test('a denied transcript delete leaves the file', async (t) => {
+  const approval = fakeApprover({ answer: { ok: false, code: 'approval_denied' } });
+  const s = await bootWithSessions({ approval });
+  t.after(() => s.close());
+  const file = s.write('kept', [userRow('stay')]);
+  const { utimesSync, existsSync } = await import('node:fs');
+  const idle = new Date(Date.now() - 3600_000);
+  utimesSync(file, idle, idle);
+  await s.sessions.scan();
+
+  const r = await req(s.base(), 'DELETE', '/api/sessions/kept');
+  assert.equal(r.status, 403);
+  assert.equal(existsSync(file), true, 'a refusal deletes nothing');
+  assert.equal(approval.asked.length, 1);
+  assert.equal(approval.asked[0].action, 'session.delete');
+  assert.equal(approval.asked[0].grace, false);
+  assert.equal((await req(s.base(), 'DELETE', '/api/sessions/nope')).status, 404);
+  assert.equal(approval.asked.length, 1, 'an unknown id is refused before anyone is asked');
 });
 
 test('sessions: resume shells out via the claude extension\'s own action, and refuses a guessed cwd', async (t) => {
@@ -2219,6 +2241,41 @@ test('job create asks with grace off while a bead run is running', async (t) => 
   r = await req(base(), 'POST', '/api/jobs', jobPayload({ name: 'after' }));
   assert.equal(r.status, 201);
   assert.equal(approval.asked.at(-1).grace, true, 'grace returns once the bead run ends');
+});
+
+// claude-scheduler-3xc.11: worktreeRoot and projectRoots decide where agents
+// run, so changing either needs Touch ID with no grace. The settings form
+// submits every field on every save, so an unchanged value asks nothing.
+test('a denied worktreeRoot change writes nothing', async (t) => {
+  const { server, base, approval, db } = await bootGated({ ok: false, code: 'approval_denied' });
+  t.after(() => server.close());
+  const before = getSetting(db, 'worktreeRoot', '');
+  const elsewhere = tmpDir('cs-wt-elsewhere-');
+
+  let r = await req(base(), 'PUT', '/api/settings', { worktreeRoot: elsewhere, usagePollSec: 900 });
+  assert.equal(r.status, 403);
+  assert.equal(getSetting(db, 'worktreeRoot', ''), before);
+  assert.notEqual(Number(getSetting(db, 'usagePollSec', 0)), 900, 'nothing in the same save lands either');
+  assert.equal(approval.asked.at(-1).action, 'settings.paths');
+  assert.equal(approval.asked.at(-1).grace, false);
+
+  r = await req(base(), 'PUT', '/api/settings', { projectRoots: elsewhere });
+  assert.equal(r.status, 403);
+  assert.equal(getSetting(db, 'projectRoots', ''), '');
+  assert.equal(approval.asked.at(-1).action, 'settings.paths');
+});
+
+test('an unchanged worktreeRoot in a settings save asks for no approval', async (t) => {
+  const { server, base, approval, db } = await bootGated({ ok: false, code: 'approval_denied' });
+  t.after(() => server.close());
+  const { body: cur } = await req(base(), 'GET', '/api/settings');
+
+  const r = await req(base(), 'PUT', '/api/settings', {
+    worktreeRoot: cur.worktreeRoot, projectRoots: cur.projectRoots, usagePollSec: 900,
+  });
+  assert.equal(r.status, 200);
+  assert.equal(approval.asked.length, 0, 'resubmitting what is stored is not a change');
+  assert.equal(Number(getSetting(db, 'usagePollSec', null)), 900);
 });
 
 test('every high-power action is gated, including the settings that name a binary', async (t) => {
