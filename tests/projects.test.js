@@ -61,7 +61,7 @@ function fakeRunner({ db = null, status = 'running' } = {}) {
 
 const CONFIG = { autoLabel: 'unattended', maxConcurrent: 1, defaults: { timeoutMin: 30, model: 'default', notify: 'failure' } };
 
-function setup({ bdHandlers = {}, runnerOpts = {}, config = CONFIG, state = 'active', fsx = null, worktrees = null } = {}) {
+function setup({ bdHandlers = {}, runnerOpts = {}, config = CONFIG, state = 'active', fsx = null, worktrees = null, branches = null } = {}) {
   const db = freshDb();
   const bd = fakeBd({
     '--version': { stdout: 'bd version 1.1.0 (Homebrew)' },
@@ -71,7 +71,7 @@ function setup({ bdHandlers = {}, runnerOpts = {}, config = CONFIG, state = 'act
   const beads = createBeads({ execFileFn: bd });
   const runner = fakeRunner({ db, ...runnerOpts });
   const project = createProject(db, { name: 'repo', path: '/repo', state, config, beadsDir: '/repo/.beads' });
-  const projects = createProjects({ db, beads, runner, ...(fsx ? { fsx } : {}), ...(worktrees ? { worktrees } : {}) });
+  const projects = createProjects({ db, beads, runner, ...(fsx ? { fsx } : {}), ...(worktrees ? { worktrees } : {}), ...(branches ? { branches } : {}) });
   return { db, bd, beads, runner, project, projects };
 }
 
@@ -2471,4 +2471,84 @@ test('a bd error reading a stranded bead keeps it listed', async () => {
   const { projects, project } = await strandedSetup(() => ({ code: 1, stderr: 'database is locked' }));
   await projects.pollProject(project.id);
   assert.equal(projects.strandedResolved(project.id, 'sp-1'), false);
+});
+
+// --- settled event, end tip, bead text at launch (merge triage, Task 3) -------
+
+function settledSetup({ tipOf, order = [], showRow = {}, readyRow = {} } = {}) {
+  const worktrees = {
+    ensure: async (p, { beadId }) => ({ path: `/tmp/wt/repo--${beadId}`, created: true }),
+    snapshot: async () => { order.push('snapshot'); return { committed: false }; },
+    remove: async () => { order.push('remove'); return { removed: true }; },
+  };
+  const branches = { tipOf: async (...a) => { order.push('tipOf'); return tipOf(...a); } };
+  const s = setup({
+    worktrees,
+    branches,
+    bdHandlers: {
+      ready: { stdout: JSON.stringify([bdReadyRow({ id: 'sp-1', labels: ['unattended'], ...readyRow })]) },
+      show: { stdout: JSON.stringify([bdReadyRow({ id: 'sp-1', labels: ['unattended'], ...showRow })]) },
+      update: ({ args }) => (args.includes('--claim')
+        ? { stdout: JSON.stringify([bdReadyRow({ id: 'sp-1', assignee: 'claude-scheduler' })]) }
+        : { stdout: '' }),
+      close: { stdout: '' },
+    },
+  });
+  setSetting(s.db, 'worktreeRoot', '/tmp/wt');
+  s.projects.events.on('finished', () => order.push('finished'));
+  s.projects.events.on('settled', () => order.push('settled'));
+  return s;
+}
+
+test('settled fires after the worktree is reaped, with outcome closed', async () => {
+  const order = [];
+  const { projects, project, runner } = settledSetup({ order, tipOf: async () => 'a'.repeat(40) });
+  await projects.pollProject(project.id);
+  const settled = new Promise((r) => projects.events.once('settled', r));
+  runner.finish('run-1', 'ok', { said: `done.\n${completionMarker('sp-1')}` });
+  const e = await settled;
+  assert.deepEqual(order, ['finished', 'snapshot', 'remove', 'tipOf', 'settled']);
+  assert.deepEqual(e, { projectId: project.id, beadId: 'sp-1', runId: 'run-1', outcome: 'closed' });
+});
+
+test('settled fires for a handed-back run, with outcome handed-back', async () => {
+  const { projects, project, runner } = settledSetup({ tipOf: async () => 'b'.repeat(40) });
+  await projects.pollProject(project.id);
+  const settled = new Promise((r) => projects.events.once('settled', r));
+  runner.finish('run-1', 'fail');
+  assert.equal((await settled).outcome, 'handed-back');
+});
+
+test('settled records the tip the run left', async () => {
+  const tip = 'c'.repeat(40);
+  const { db, projects, project, runner } = settledSetup({ tipOf: async () => tip });
+  await projects.pollProject(project.id);
+  const settled = new Promise((r) => projects.events.once('settled', r));
+  runner.finish('run-1', 'ok', { said: `done.\n${completionMarker('sp-1')}` });
+  await settled;
+  const meta = getRun(db, 'run-1').meta;
+  assert.equal(meta.endTip, tip);
+  assert.ok(meta.resultText, 'meta keys written earlier survive');
+});
+
+test('a run whose branch is gone still settles, with no end tip', async () => {
+  const { db, projects, project, runner } = settledSetup({ tipOf: async () => { throw new Error('branch gone'); } });
+  await projects.pollProject(project.id);
+  const settled = new Promise((r) => projects.events.once('settled', r));
+  runner.finish('run-1', 'ok', { said: `done.\n${completionMarker('sp-1')}` });
+  await settled;
+  assert.equal(getRun(db, 'run-1').meta.endTip, undefined);
+});
+
+test('a bead run\'s job carries the bead text from the pre-launch re-read', async () => {
+  const notes = 'earlier note\nsecond line';
+  const { projects, project, runner } = settledSetup({
+    tipOf: async () => 'd'.repeat(40),
+    readyRow: { title: 'ready title', description: 'stale ready text' },
+    showRow: { title: 'a title', description: 'at launch', acceptance_criteria: 'done when y', notes },
+  });
+  await projects.pollProject(project.id);
+  assert.deepEqual(runner.starts[0].job.params._beadSpec, {
+    title: 'a title', description: 'at launch', acceptance: 'done when y', notesLen: notes.length,
+  });
 });

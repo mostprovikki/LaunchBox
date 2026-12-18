@@ -58,3 +58,38 @@ test('ignores unknown event types', () => {
   f.write(JSON.stringify({ type: 'user', message: {} }) + '\n');
   assert.equal(lines.length, 0);
 });
+
+// --- gates output (merge triage review F1) ---
+const gatesCall = (id, command) => JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name: 'Bash', input: { command } }] } });
+const toolResult = (id, content) => JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content }] } });
+const sixty = Array.from({ length: 60 }, (_, i) => `line ${i + 1}`);
+
+function collectWith(gates) {
+  const lines = [];
+  const f = createFormatter({ onLine: (l) => lines.push(l), gates });
+  return { f, lines };
+}
+
+test('a gates call\'s output tail is in the run log', () => {
+  const { f, lines } = collectWith('npm test');
+  f.write(gatesCall('t1', 'cd . && npm test 2>&1 | tail -50') + '\n' + toolResult('t1', sixty.join('\n')) + '\n');
+  assert.deepEqual(lines.filter((l) => l.startsWith('↳ ')), sixty.slice(20).map((l) => `↳ ${l}`));
+});
+
+test('the result of a call that is not the gates command stays out of the run log', () => {
+  const { f, lines } = collectWith('npm test');
+  f.write(gatesCall('t1', 'ls -la') + '\n' + toolResult('t1', sixty.join('\n')) + '\n');
+  assert.equal(lines.filter((l) => l.startsWith('↳ ')).length, 0);
+});
+
+test('with no gates declared the run log is as before', () => {
+  const { f, lines } = collectWith(null);
+  f.write(gatesCall('t1', 'npm test') + '\n' + toolResult('t1', sixty.join('\n')) + '\n');
+  assert.equal(lines.filter((l) => l.startsWith('↳ ')).length, 0);
+});
+
+test('a gates result given as text blocks is read too', () => {
+  const { f, lines } = collectWith('npm test');
+  f.write(gatesCall('t1', 'npm  test') + '\n' + toolResult('t1', [{ type: 'text', text: 'ok 1\nok 2' }]) + '\n');
+  assert.deepEqual(lines.filter((l) => l.startsWith('↳ ')), ['↳ ok 1', '↳ ok 2']);
+});

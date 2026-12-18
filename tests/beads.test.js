@@ -296,3 +296,11 @@ test('normaliseBead carries createdBy from created_by, defaulting to null', () =
   assert.equal(normaliseBead({ id: 'x', created_by: 'launchbox-run' }).createdBy, 'launchbox-run');
   assert.equal(normaliseBead({ id: 'x' }).createdBy, null);
 });
+
+test('normaliseBead carries description and acceptance', () => {
+  const b = normaliseBead({ id: 'x', description: 'what', acceptance_criteria: 'done when y' });
+  assert.equal(b.description, 'what');
+  assert.equal(b.acceptance, 'done when y');
+  assert.equal(normaliseBead({ id: 'x' }).description, null);
+  assert.equal(normaliseBead({ id: 'x' }).acceptance, null);
+});

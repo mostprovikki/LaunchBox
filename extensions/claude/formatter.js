@@ -13,8 +13,13 @@ function tail(s, n) {
   return s.length > n ? '…' + s.slice(-n) : s;
 }
 
-export function createFormatter({ onLine, onProgress, onMeta } = {}) {
+const squash = (s) => String(s).replace(/\s+/g, ' ').trim();
+
+export function createFormatter({ onLine, onProgress, onMeta, gates = null } = {}) {
   let buf = '';
+  // ids of Bash calls running the project's gates; their result tail is logged.
+  const gateCalls = new Set();
+  const gatesKey = gates ? squash(gates) : '';
   let toolCalls = 0;
   // Set once the runner has asked this run to wind down. The CLI reports an
   // interrupted turn as `error_during_execution` with is_error: true — correct
@@ -38,9 +43,20 @@ export function createFormatter({ onLine, onProgress, onMeta } = {}) {
           progress('writing');
         } else if (c.type === 'tool_use') {
           toolCalls++;
+          if (gatesKey && c.id && c.name === 'Bash' && squash(c.input?.command ?? '').includes(gatesKey)) gateCalls.add(c.id);
           line(`⚙ ${c.name} ${short(JSON.stringify(c.input ?? {}))}`);
           progress(c.name);
         }
+      }
+    } else if (ev.type === 'user' && gateCalls.size) {
+      const blocks = Array.isArray(ev.message?.content) ? ev.message.content : [];
+      for (const c of blocks) {
+        if (c.type !== 'tool_result' || !gateCalls.has(c.tool_use_id)) continue;
+        gateCalls.delete(c.tool_use_id);
+        const text = Array.isArray(c.content)
+          ? c.content.filter((b) => b?.type === 'text').map((b) => b.text).join('\n')
+          : String(c.content ?? '');
+        for (const l of text.split('\n').slice(-40)) line(`↳ ${l.length > 500 ? l.slice(0, 500) : l}`);
       }
     } else if (ev.type === 'result') {
       const cost = ev.total_cost_usd != null ? ` · $${ev.total_cost_usd.toFixed(4)}` : '';

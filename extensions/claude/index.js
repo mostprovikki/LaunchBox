@@ -139,8 +139,8 @@ export default {
     return { cmd: setting('claudePath', 'claude'), args };
   },
 
-  createOutputHandler({ onLine, onProgress, onMeta }) {
-    return createFormatter({ onLine, onProgress, onMeta });
+  createOutputHandler({ onLine, onProgress, onMeta, job }) {
+    return createFormatter({ onLine, onProgress, onMeta, gates: job?.params?._gates ?? null });
   },
 
   runActions: [
