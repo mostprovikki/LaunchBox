@@ -226,6 +226,52 @@ test('sensitivePaths lists hook and Claude config changes only', async () => {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('sensitivePaths lists a change under .github', async () => {
+  const dir = repo();
+  try {
+    const b = createBranches();
+    g(dir, 'checkout', '-q', '-b', 'scheduler/p-1--sp-1');
+    mkdirSync(join(dir, '.github/workflows'), { recursive: true });
+    writeFileSync(join(dir, '.github/workflows/ci.yml'), 'x\n');
+    g(dir, 'add', '.github/workflows/ci.yml');
+    g(dir, 'commit', '-q', '-m', 'add workflow');
+    g(dir, 'checkout', '-q', 'main');
+    assert.deepEqual(await b.sensitivePaths(dir, 'scheduler/p-1--sp-1'), ['.github/workflows/ci.yml']);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a case variant of a protected path is still sensitive', async () => {
+  const dir = repo();
+  try {
+    const b = createBranches();
+    g(dir, 'checkout', '-q', '-b', 'scheduler/p-1--sp-1');
+    // Build the index directly: on a case-insensitive disk these folders would collide.
+    for (const path of ['.Claude/settings.json', '.GITHUB/workflows/x.yml']) {
+      const sha = g(dir, 'hash-object', '-w', 'a.txt').trim();
+      g(dir, 'update-index', '--add', '--cacheinfo', `100644,${sha},${path}`);
+    }
+    g(dir, 'commit', '-q', '-m', 'case variants');
+    assert.deepEqual(g(dir, 'ls-tree', '-r', '--name-only', 'HEAD').trim().split('\n').filter((p) => /^\.(Claude|GITHUB)\//.test(p)).sort(),
+      ['.Claude/settings.json', '.GITHUB/workflows/x.yml']);
+    g(dir, 'checkout', '-q', 'main');
+    assert.deepEqual((await b.sensitivePaths(dir, 'scheduler/p-1--sp-1')).sort(), ['.Claude/settings.json', '.GITHUB/workflows/x.yml']);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a .github folder below the root is not sensitive', async () => {
+  const dir = repo();
+  try {
+    const b = createBranches();
+    g(dir, 'checkout', '-q', '-b', 'scheduler/p-1--sp-1');
+    mkdirSync(join(dir, 'docs/.github'), { recursive: true });
+    writeFileSync(join(dir, 'docs/.github/x.md'), 'x\n');
+    g(dir, 'add', 'docs/.github/x.md');
+    g(dir, 'commit', '-q', '-m', 'nested');
+    g(dir, 'checkout', '-q', 'main');
+    assert.deepEqual(await b.sensitivePaths(dir, 'scheduler/p-1--sp-1'), []);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('a script a tracked hook runs is sensitive too', async () => {
   const dir = repo();
   try {

@@ -492,3 +492,25 @@ test('a merge of a branch touching .beads/hooks is refused before any dialog', a
   assert.equal(approval.asked.length, 0, 'refused BEFORE approve()');
   assert.equal(mainCount(dir), 1, 'main untouched');
 });
+
+test('merge refuses a branch that adds a GitHub workflow', async (t) => {
+  const dir = repo();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const { db, server, base, close, approval } = await boot();
+  t.after(() => close());
+  void server;
+  g(dir, 'checkout', '-q', '-b', 'scheduler/r--sp-wf');
+  mkdirSync(join(dir, '.github/workflows'), { recursive: true });
+  writeFileSync(join(dir, '.github/workflows/ci.yml'), 'on: push\n');
+  g(dir, 'add', '.github/workflows/ci.yml');
+  g(dir, 'commit', '-q', '-m', 'add workflow');
+  g(dir, 'checkout', '-q', 'main');
+  const p = register(db, dir);
+
+  const r = await call(base(), 'POST', `${branchesPath(p.id)}/r--sp-wf/merge`, {});
+  assert.equal(r.status, 409);
+  assert.equal(r.body.code, 'sensitive-paths');
+  assert.deepEqual(r.body.paths, ['.github/workflows/ci.yml']);
+  assert.equal(approval.asked.length, 0, 'refused BEFORE approve()');
+  assert.equal(mainCount(dir), 1, 'main untouched');
+});
