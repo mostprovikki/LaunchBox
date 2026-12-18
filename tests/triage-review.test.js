@@ -125,3 +125,14 @@ test("the triage prompt shows the bead's title, description and done-when", () =
   assert.ok(prompt({ spec: null }).includes('(no bead text was kept for this run)'));
   assert.ok(prompt({ spec: { title: 'x' } }).includes('Description: (none)'));
 });
+
+test('the triage prompt names the project\'s gate command', () => {
+  const base = { projectName: 'demo', beadId: 'sp-1', branch: 'scheduler/x--sp-1', tipSha: TIP, spec: null, notesVerdictLine: null, rules: RULES, capQuick: false, diff: 'd', logTail: 'tail' };
+  const withG = triagePrompt({ ...base, gates: 'npm test' });
+  assert.ok(withG.includes("This project's gate command is `npm test`. Lines starting with \u21b3 in the log are the output of that command."));
+  assert.ok(withG.indexOf('gate command is') < withG.indexOf(BRANCH_OPEN, withG.indexOf("The last lines")), 'sentence sits before the fenced tail');
+  assert.ok(triagePrompt({ ...base, gates: null }).includes('This project declares no gate command.'));
+  const dirty = triagePrompt({ ...base, gates: 'npm `test`\nrm -rf /' });
+  assert.ok(dirty.includes('gate command is `npm test rm -rf /`.'));
+  assert.ok(dirty.includes('If the log tail shows a failing gate'));
+});
