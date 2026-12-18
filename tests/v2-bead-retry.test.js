@@ -11,7 +11,7 @@ import { ensureToken } from '../lib/token.js';
 import { installRunHooks } from '../lib/run-profile.js';
 import { openDb, createProject, setProjectHold, updateProject, updateRun, insertRun, findJobByBead, getRun } from '../lib/db.js';
 import { createBeads } from '../lib/beads.js';
-import { createProjects, RETRY_CAP } from '../lib/projects.js';
+import { createProjects, RETRY_CAP, RETRY_REFUSALS } from '../lib/projects.js';
 import { createScheduler } from '../lib/scheduler.js';
 import { createApp } from '../server.js';
 
@@ -141,6 +141,9 @@ test('refused before bd runs: bad bead id, missing runId, unknown project, unkno
   assert.ok(noProject.body.code);
   const noBead = await call(base, 'POST', retryP(ctx.project.id, 'sp-404'), { runId });
   assert.equal(noBead.status, 404);
+  // A 404 means the card's project or bead is gone: frontdesk may drop the card.
+  assert.ok(RETRY_REFUSALS.stale.includes(noBead.body.code), noBead.body.code);
+  assert.ok(RETRY_REFUSALS.stale.includes(noProject.body.code), noProject.body.code);
   assert.equal(ctx.bd.calls.length, 0, 'bd must not have run');
   assert.equal(ctx.runner.starts.length, 1, 'only the seeding start');
 });

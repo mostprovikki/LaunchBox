@@ -2393,12 +2393,32 @@ test('workWaiting ignores a capped bead', async () => {
   assert.equal(projects.workWaiting(), false);
 });
 
-test('workWaiting ignores a bead whose newest run a guard skipped (budget block)', async () => {
-  const { db, projects, project } = waitingSetup(['sp-1'], { runnerOpts: { status: 'skipped' } });
+// Review F4 / D8, and the whole-branch review's F1: a guard refusal stops the
+// poll loop after the first bead, so the others never get a skipped row of their
+// own. The block is the project's, not the bead's.
+test('a project blocked by the budget guard does not keep the Mac awake', async () => {
+  const { projects, project } = waitingSetup(['sp-1', 'sp-2'], { runnerOpts: { status: 'skipped' } });
   const r = await projects.pollProject(project.id);
   assert.equal(r.started.length, 0);
-  assert.equal(projects.workWaiting(), true, 'a skip with no reason recorded is not a known block');
-  const run = listRuns(db, { jobId: findJobByBead(db, project.id, 'sp-1').id })[0];
-  db.prepare('UPDATE runs SET meta = ? WHERE id = ?').run(JSON.stringify({ skipReason: 'budget: 5h window at 90%' }), run.id);
+  assert.equal(r.skipped.length, 1, 'the loop stops after the first guard refusal');
+  assert.equal(projects.workWaiting(), false, 'sp-2 has no run of its own, but the same guard blocks it');
+});
+
+test('the guard block lifts on the next poll that starts a bead', async () => {
+  const { db, projects, project, runner } = waitingSetup(['sp-1', 'sp-2'], { runnerOpts: { status: 'skipped' } });
+  await projects.pollProject(project.id);
   assert.equal(projects.workWaiting(), false);
+  // The guard lets runs through again (a new window, a raised budget).
+  let n = 0;
+  runner.start = (job, trigger) => {
+    const id = `run-ok-${++n}`;
+    db.prepare('INSERT INTO runs (id, jobId, status, trigger, createdAt) VALUES (?, ?, ?, ?, ?)')
+      .run(id, job.id, 'running', trigger, new Date().toISOString());
+    const run = { id, jobId: job.id, status: 'running', trigger };
+    runner.starts.push({ job, trigger, run });
+    return run;
+  };
+  const r = await projects.pollProject(project.id);
+  assert.equal(r.started.length, 1, 'maxConcurrent 1: one starts, sp-2 waits for a slot');
+  assert.equal(projects.workWaiting(), true, 'sp-2 is ready and nothing blocks the project now');
 });
