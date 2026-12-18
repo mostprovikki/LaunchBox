@@ -15,6 +15,7 @@ import {
   insertRun, getRun, listRuns, lastRun, failOrphanRuns,
   getSetting, setSetting, cleanupAll, listUsageSnapshots,
   listProjects, getProject, getProjectByPath, createProject, updateProject, deleteProject,
+  setProjectHold, setPhoneMayUnhold,
   listLeases, listJobsByProject, avgDeltaForJob, spendRollup, tokensByJob,
 } from './lib/db.js';
 import { validateJob, previewSchedule, scheduleEntries, hasAfterReset } from './lib/validate.js';
@@ -2104,6 +2105,62 @@ export function createApp({
     }
     recordHold(db, project.id, beadId, { at: at.toISOString(), until });
     res.json({ ok: true, projectId: project.id, beadId, until });
+  });
+
+  // ---- Project hold (frontdesk changes, Task 5). A held project starts no
+  // beads (see projects.js); `phoneMayUnhold` is the owner's switch that lets
+  // a token-only caller (the phone broker) lift it. Order everywhere: validate,
+  // then authorize, then write. Every approval is grace: false, because a grace
+  // window is bound to the token and the broker shares the UI's token.
+  app.post('/api/v2/projects/:id/hold', (req, res) => {
+    const project = getProject(db, req.params.id);
+    if (!project) return res.status(404).json({ error: 'not found' });
+    // A held project keeps its first time.
+    const held = project.heldAt ? project : setProjectHold(db, project.id, new Date().toISOString());
+    awake?.refresh();
+    res.json({ ok: true, projectId: project.id, heldAt: held.heldAt, phoneMayUnhold: held.phoneMayUnhold });
+  });
+
+  app.delete('/api/v2/projects/:id/hold', async (req, res) => {
+    const project = getProject(db, req.params.id);
+    if (!project) return res.status(404).json({ error: 'not found' });
+    let via = 'none';
+    if (project.heldAt) {
+      if (project.phoneMayUnhold) via = 'switch';
+      else {
+        // Decided before asking: no Touch ID sheet for a caller that is not at the Mac.
+        if (req.body?.atMac !== true) {
+          return res.status(403).json({ error: 'this hold can be lifted only at the Mac', code: 'unhold-needs-mac' });
+        }
+        if (!await approve(req, res, {
+          action: 'project.unhold',
+          detail: `lift the hold on “${project.name}” so it can start beads again`,
+          grace: false,
+        })) return;
+        via = 'touch-id';
+      }
+      setProjectHold(db, project.id, null);
+      awake?.refresh();
+    }
+    res.json({ ok: true, projectId: project.id, heldAt: null, via });
+  });
+
+  app.put('/api/v2/projects/:id/phone-unhold', async (req, res) => {
+    const project = getProject(db, req.params.id);
+    if (!project) return res.status(404).json({ error: 'not found' });
+    const allowed = req.body?.allowed;
+    if (typeof allowed !== 'boolean') return res.status(400).json({ error: '`allowed` must be true or false' });
+    if (allowed !== project.phoneMayUnhold) {
+      // Turning it off only narrows what the phone can do: token alone.
+      if (allowed && !await approve(req, res, {
+        action: 'project.phone-unhold',
+        detail: `let the phone lift a hold on “${project.name}” without Touch ID`,
+        grace: false,
+      })) return;
+      setPhoneMayUnhold(db, project.id, allowed);
+      awake?.refresh();
+    }
+    res.json({ ok: true, projectId: project.id, phoneMayUnhold: allowed });
   });
 
   // ------------------------------------------------- v2: plan candidates
