@@ -149,3 +149,7 @@ an overhaul, failed shots are listed with the reason and the run exits non-zero 
 there. Add a screen by appending one entry to that file; `INDEX.md` is generated from it.
 
 Future plans: [`docs/plans/2026-07-19-extensions-roadmap.md`](docs/plans/2026-07-19-extensions-roadmap.md) — rich output handlers (syntax highlighting), tmux attach, per-extension config, more agent extensions.
+
+## Licence
+
+MIT: see [`LICENSE`](LICENSE). Third-party code keeps its own licence: [`NOTICE`](NOTICE) and [`LICENSES/`](LICENSES/).
