@@ -13,6 +13,9 @@ import {
   createProject, listProjects, getProject, getProjectByPath, updateProject, deleteProject,
   acquireLease, getLease, listLeases, releaseLease, completeLease, attachLeaseRun,
   releaseOrphanLeases, setProjectHold, setPhoneMayUnhold,
+  getTriageSettings, setTriageMode, setTriageSettings,
+  claimTriage, updateTriage, getTriage, latestTriage, listTriage,
+  shadowResults, triageMerges, findTriageJob,
 } from '../lib/db.js';
 
 function freshDb() {
@@ -443,4 +446,131 @@ test('updateProject cannot write heldAt or phoneMayUnhold', () => {
   const made = createProject(db, { name: 's', path: '/s', heldAt: 'x', phoneMayUnhold: true });
   assert.equal(made.heldAt, null);
   assert.equal(made.phoneMayUnhold, false);
+});
+
+// --- triage records ---
+const tip = (n) => `sha${n}`;
+function claim(db, projectId, n, extra = {}) {
+  return claimTriage(db, { projectId, branch: `b${n}`, beadId: `bd-${n}`, tipSha: tip(n), beadRunId: `r${n}`, mode: 'shadow', ...extra });
+}
+
+test('a project with no triage row reads off, with no globs', () => {
+  const db = freshDb();
+  assert.deepEqual(getTriageSettings(db, 'p1'), {
+    projectId: 'p1', mode: 'off', onSince: null, alwaysReview: [], maxFiles: null, maxLines: null, model: null,
+  });
+});
+
+test('turning triage on stamps onSince; shadow to live keeps it; off clears it', () => {
+  const db = freshDb();
+  assert.equal(setTriageMode(db, 'p1', 'shadow', { at: '2026-01-01T00:00:00.000Z' }).onSince, '2026-01-01T00:00:00.000Z');
+  const live = setTriageMode(db, 'p1', 'live', { at: '2026-02-02T00:00:00.000Z' });
+  assert.equal(live.mode, 'live');
+  assert.equal(live.onSince, '2026-01-01T00:00:00.000Z');
+  const off = setTriageMode(db, 'p1', 'off', { at: '2026-03-03T00:00:00.000Z' });
+  assert.equal(off.mode, 'off');
+  assert.equal(off.onSince, null);
+  assert.throws(() => setTriageMode(db, 'p1', 'bogus', { at: 'x' }));
+  const s = setTriageSettings(db, 'p1', { alwaysReview: ['db/**'], maxFiles: 5 });
+  assert.deepEqual(s.alwaysReview, ['db/**']);
+  assert.equal(s.maxFiles, 5);
+  assert.equal(setTriageSettings(db, 'p1', { maxLines: 9 }).maxFiles, 5);
+});
+
+test('one triage row per project, branch and tip', () => {
+  const db = freshDb();
+  const first = claim(db, 'p1', 1);
+  assert.equal(first.state, 'triaging');
+  assert.equal(claim(db, 'p1', 1), null);
+  assert.ok(claim(db, 'p1', 2));
+  const upd = updateTriage(db, first.id, { rules: { a: 1 }, reasons: ['x'], state: 'done' });
+  assert.deepEqual(upd.rules, { a: 1 });
+  assert.deepEqual(getTriage(db, first.id).reasons, ['x']);
+  assert.equal(getTriage(db, 'nope'), null);
+  assert.equal(latestTriage(db, 'p1', 'b1').id, first.id);
+  assert.equal(findTriageJob(db, 'p1', 'bd-1'), null);
+});
+
+test('shadowResults counts only finished shadow rows the reviewer voted on', () => {
+  const db = freshDb();
+  const src = ['rules', 'fallback', 'reviewer', 'reviewer'];
+  src.forEach((voteSource, i) => {
+    const r = claim(db, 'p1', i);
+    updateTriage(db, r.id, { voteSource, state: i === 3 ? 'triaging' : 'done' });
+  });
+  assert.equal(shadowResults(db, 'p1'), 1);
+});
+
+test('the shadow count survives turning the switch off', () => {
+  const db = freshDb();
+  setTriageMode(db, 'p1', 'shadow', { at: '2026-01-01T00:00:00.000Z' });
+  const r = claim(db, 'p1', 1);
+  updateTriage(db, r.id, { voteSource: 'reviewer', state: 'done' });
+  setTriageMode(db, 'p1', 'off', { at: '2026-01-02T00:00:00.000Z' });
+  assert.equal(shadowResults(db, 'p1'), 1);
+});
+
+test('triageMerges returns merges after a time, oldest first', () => {
+  const db = freshDb();
+  const mk = (n, mergedAt, outcome) => {
+    const r = claim(db, 'p1', n);
+    updateTriage(db, r.id, { state: 'done', outcome, oldHead: `o${n}`, newHead: `n${n}`, mergedAt });
+  };
+  mk(1, '2026-01-03T00:00:00.000Z', 'auto-merged');
+  mk(2, '2026-01-01T00:00:00.000Z', 'owner-merged');
+  mk(3, '2026-01-02T00:00:00.000Z', 'review');
+  const r4 = claim(db, 'p1', 4);
+  updateTriage(db, r4.id, { oldHead: 'o4', newHead: 'n4', mergedAt: '2025-12-01T00:00:00.000Z', outcome: 'auto-merged' });
+  const out = triageMerges(db, 'p1', { sinceIso: '2026-01-01T00:00:00.000Z' });
+  assert.deepEqual(out, [
+    { oldHead: 'o2', newHead: 'n2', mergedAt: '2026-01-01T00:00:00.000Z' },
+    { oldHead: 'o1', newHead: 'n1', mergedAt: '2026-01-03T00:00:00.000Z' },
+  ]);
+});
+
+test('listTriage filters and orders newest first', () => {
+  const db = freshDb();
+  const a = claim(db, 'p1', 1);
+  const b = claim(db, 'p1', 2);
+  claim(db, 'p2', 3);
+  updateTriage(db, a.id, { outcome: 'waiting' });
+  assert.deepEqual(listTriage(db, { projectId: 'p1' }).map((r) => r.id), [b.id, a.id]);
+  assert.deepEqual(listTriage(db, { outcome: 'waiting' }).map((r) => r.id), [a.id]);
+  assert.equal(listTriage(db, { limit: 1 }).length, 1);
+});
+
+test('findTriageJob matches kind, project and bead', () => {
+  const db = freshDb();
+  const mk = (params) => createJob(db, { ...validJob(), params });
+  const j = mk({ prompt: 'x', _kind: 'triage', _projectId: 'p1', _triage: { beadId: 'bd-1' } });
+  mk({ prompt: 'x', _kind: 'other', _projectId: 'p1', _triage: { beadId: 'bd-2' } });
+  assert.equal(findTriageJob(db, 'p1', 'bd-1').id, j.id);
+  assert.equal(findTriageJob(db, 'p2', 'bd-1'), null);
+  assert.equal(findTriageJob(db, 'p1', 'bd-2'), null);
+});
+
+test('deleting a project removes its triage rows and settings, and so does cleanupAll', () => {
+  const db = freshDb();
+  const p = createProject(db, { name: 'tri', path: '/tri' });
+  const seed = () => { setTriageMode(db, p.id, 'shadow', { at: 'x' }); claim(db, p.id, 1); };
+  seed();
+  deleteProject(db, p.id);
+  assert.equal(listTriage(db, { projectId: p.id }).length, 0);
+  assert.equal(getTriageSettings(db, p.id).mode, 'off');
+  seed();
+  cleanupAll(db);
+  assert.equal(listTriage(db, {}).length, 0);
+  assert.equal(getTriageSettings(db, p.id).mode, 'off');
+});
+
+test('the switch and the rows survive a reopen of a file database', () => {
+  const path = join(tmpData(), 'triage.db');
+  const db = openDb(path);
+  setTriageMode(db, 'p1', 'live', { at: '2026-01-01T00:00:00.000Z' });
+  const r = claim(db, 'p1', 1);
+  updateTriage(db, r.id, { reasons: ['ok'] });
+  db.close();
+  const again = openDb(path);
+  assert.equal(getTriageSettings(again, 'p1').mode, 'live');
+  assert.deepEqual(getTriage(again, r.id).reasons, ['ok']);
 });
