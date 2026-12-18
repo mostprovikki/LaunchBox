@@ -11,7 +11,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import {
   openDb, listRuns, getSetting, setSetting, recordRunUsage,
   createProject, getProject, setProjectHold, acquireLease, listJobsByProject, createJob, getJob, findJobByBead,
-  listJobs, listProjects, insertRun, updateRun, upsertSession,
+  listJobs, listProjects, updateProject, insertRun, updateRun, upsertSession,
 } from '../lib/db.js';
 import { createBeads } from '../lib/beads.js';
 import { createProjects, parseProjectConfig } from '../lib/projects.js';
@@ -2538,4 +2538,74 @@ test("Run again now on a held project's bead starts nothing", async (t) => {
   // An ordinary job on the same route is not affected.
   const plain = (await req(base(), 'POST', '/api/jobs', jobPayload())).body;
   assert.equal((await req(base(), 'POST', `/api/jobs/${plain.id}/run`)).status, 202);
+});
+
+// D12 (frontdesk review F2): "Run again now" on a bead's job takes the retry-now
+// path, so it is refused wherever retry-now would be, and starts through the
+// poller (trigger 'beads', never 'manual') where retry-now would start.
+function beadJobWithHandBack(db, project, { handBack = true, beadId = 'sp-1' } = {}) {
+  const bead = createJob(db, {
+    name: 'repo: do the thing',
+    type: 'claude',
+    params: { prompt: `work on ${beadId}`, permMode: 'acceptEdits', _beadId: beadId, _projectId: project.id },
+    schedule: { type: 'once', at: new Date().toISOString() },
+    enabled: false,
+    cwd: tmpdir(),
+  });
+  if (handBack) {
+    const run = insertRun(db, { jobId: bead.id, status: 'fail', trigger: 'beads' });
+    updateRun(db, run.id, { status: 'fail', beadOutcome: 'handed-back', finishedAt: new Date().toISOString() });
+  }
+  return bead;
+}
+
+const d12Worktrees = {
+  ensure: async (pr, { root, beadId }) => ({ path: join(root, `${pr.name}--${beadId}`), created: true }),
+  remove: async () => ({ removed: true }),
+  identity: async () => ({ name: null, email: null, leakCheckEmail: null }),
+  commonDir: async () => '/repo/.git',
+};
+const d12Handlers = {
+  ready: { stdout: JSON.stringify([bdReadyRow({ id: 'sp-1', labels: ['unattended'] })]) },
+  show: { stdout: JSON.stringify([bdReadyRow({ id: 'sp-1', labels: ['unattended'] })]) },
+  update: { stdout: JSON.stringify([bdReadyRow({ id: 'sp-1', assignee: 'scheduler' })]) },
+};
+
+test('Run again now on a bead run is refused when retry-now would refuse it', async (t) => {
+  const p = await bootWithProjects({ worktrees: d12Worktrees, handlers: d12Handlers });
+  t.after(() => p.close());
+  const project = createProject(p.db, { name: 'repo', path: '/repo', state: 'paused', config: PROJECT_CONFIG, beadsDir: '/repo/.beads' });
+  installRunHooks(project);
+  const bead = beadJobWithHandBack(p.db, project);
+  const before = listRuns(p.db, { jobId: bead.id }).length;
+
+  // A paused project: retry-now's project-not-active.
+  let r = await req(p.base(), 'POST', `/api/jobs/${bead.id}/run`);
+  assert.equal(r.status, 409);
+  assert.equal(r.body.code, 'project-not-active');
+
+  // An active project whose bead has no hand-back (never run): not-handed-back.
+  updateProject(p.db, project.id, { state: 'active' });
+  const fresh = beadJobWithHandBack(p.db, project, { handBack: false, beadId: 'sp-2' });
+  r = await req(p.base(), 'POST', `/api/jobs/${fresh.id}/run`);
+  assert.equal(r.status, 409);
+  assert.equal(r.body.code, 'not-handed-back');
+
+  assert.equal(p.spawnFn.calls.length, 0, 'nothing may be spawned');
+  assert.equal(listRuns(p.db, { jobId: bead.id }).length, before, 'no run was added');
+  assert.equal(listRuns(p.db, { jobId: fresh.id }).length, 0, 'no run was added');
+});
+
+test('Run again now on a bead run starts the bead through the poller when retry-now would', async (t) => {
+  const p = await bootWithProjects({ worktrees: d12Worktrees, handlers: d12Handlers });
+  t.after(() => p.close());
+  const project = createProject(p.db, { name: 'repo', path: '/repo', state: 'active', config: PROJECT_CONFIG, beadsDir: '/repo/.beads' });
+  installRunHooks(project);
+  const bead = beadJobWithHandBack(p.db, project);
+  const r = await req(p.base(), 'POST', `/api/jobs/${bead.id}/run`);
+  assert.equal(r.status, 202, JSON.stringify(r.body));
+  assert.equal(r.body.trigger, 'beads', 'a bead run is never trigger manual');
+  const runs = listRuns(p.db, { jobId: bead.id });
+  assert.equal(runs.length, 2);
+  assert.ok(runs.some((x) => x.id === r.body.id));
 });

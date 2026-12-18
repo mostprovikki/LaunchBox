@@ -35,7 +35,7 @@ import { localiseGraphHtml } from './lib/beads-graph.js';
 import { createWorktrees } from './lib/worktree.js';
 import { createBranches } from './lib/branches.js';
 import { runHooksDir } from './lib/run-profile.js';
-import { inboxItems, recordHold, knownBead, HOLD_DAYS } from './lib/inbox.js';
+import { inboxItems, recordHold, knownBead, latestBeadRun, HOLD_DAYS } from './lib/inbox.js';
 import {
   createProjects, parseProjectConfig, rejectedConfig, CONFIG_FILE, isRefTampered,
   DEFAULT_POLL_SEC as BEADS_DEFAULT_POLL_SEC, POLL_FLOOR_SEC as BEADS_POLL_FLOOR_SEC,
@@ -761,14 +761,54 @@ export function createApp({
     res.json({ ok: true });
   });
 
+  // Retry one handed-back bead now (frontdesk changes, Task 8, and D12). Shared by
+  // POST /api/v2/projects/:id/beads/:beadId/retry and "Run again now" on a bead's
+  // job. Order: the refusals the server can decide itself (state, hold, pause,
+  // the bead's newest run) all come before pollProject, so no bd call has run
+  // when one of them refuses. Only then pollProject, with `only` and
+  // `capOverride`, which keeps every other guard of the normal path.
+  // `runId`, when given, must still be the newest run (the card the owner saw).
+  const refusal = (status, code, error) => ({ status, body: { code, error } });
+  async function retryBead(projectId, beadId, { runId = null } = {}) {
+    const project = getProject(db, projectId);
+    if (!project) return refusal(404, 'project-not-active', 'project no longer exists');
+    if (project.state !== 'active' && project.state !== 'error') {
+      return refusal(409, 'project-not-active', `project is ${project.state}; only an active project starts beads`);
+    }
+    if (project.heldAt) return refusal(409, 'project-held', `project is on hold since ${project.heldAt}`);
+    if (pause?.blocksSchedule()) return refusal(409, 'paused', `scheduling is paused (${pause.mode()})`);
+    const latest = latestBeadRun(db, project.id, beadId);
+    if (latest?.beadOutcome === 'stranded') return refusal(409, 'stranded', 'this bead is stranded; its work may be done, so it stays a job for the Mac');
+    if (latest?.beadOutcome !== 'handed-back') return refusal(409, 'not-handed-back', 'this bead is not waiting after a hand-back');
+    if (runId !== null && latest.runId !== runId) return refusal(409, 'changed', 'this bead has a newer run than the one you saw');
+    if (!projects || !beads) return refusal(501, 'unavailable', 'project task sources are not available in this instance');
+    const r = await projects.pollProject(project.id, { only: beadId, capOverride: true });
+    const started = r.started?.[0];
+    if (started) {
+      return { status: 200, body: { ok: true, projectId: project.id, beadId, runId: started.runId, jobId: started.jobId, capOverridden: !!started.capOverridden } };
+    }
+    const why = r.refusal ?? { code: 'refused', reason: 'nothing was started' };
+    return refusal(why.code === 'busy' ? 503 : 409, why.code, why.reason);
+  }
+
   // `force` is the confirmed override of a soft pause — the UI asks first.
   app.post('/api/jobs/:id/run', (req, res) => {
     const job = getJob(db, req.params.id);
     if (!job) return res.status(404).json({ error: 'not found' });
-    // A bead started by hand must not step around the owner's per-project hold.
-    const beadProject = job.params?._beadId && job.params?._projectId ? getProject(db, job.params._projectId) : null;
-    if (beadProject?.heldAt) {
-      return res.status(409).json({ error: `project is on hold since ${beadProject.heldAt}`, code: 'project-held' });
+    // A bead started by hand takes the retry-now path (D12): the same hold, pause,
+    // cap, lease, claim, re-read and budget guards, and the same refusal codes.
+    // No runId is asked for: this click is on the job, not on one hand-back the
+    // owner saw. A double click is still safe, because the first start makes the
+    // newest run a running one, and the second then finds no hand-back.
+    if (job.params?._beadId && job.params?._projectId) {
+      return retryBead(job.params._projectId, job.params._beadId, { runId: typeof req.body?.runId === 'string' ? req.body.runId : null }).then(
+        (out) => {
+          if (out.status !== 200) return res.status(out.status).json(out.body);
+          const { ok: _ok, projectId: _p, beadId: _b, runId, jobId: _j, ...extra } = out.body;
+          res.status(202).json({ ...(getRun(db, runId) ?? { id: runId }), ...extra });
+        },
+        (err) => res.status(500).json({ error: err?.message ?? String(err), code: 'error' }),
+      );
     }
     res.status(202).json(runner.start(job, 'manual', 0, { force: !!req.body?.force }));
   });
@@ -2107,6 +2147,26 @@ export function createApp({
     res.json({ ok: true, projectId: project.id, beadId, until });
   });
 
+  // POST /api/v2/projects/:id/beads/:beadId/retry — token only, no approve():
+  // like /poll it starts nothing the poller would not, apart from stepping past
+  // the retry cap once (D1). Body { runId }: the hand-back the owner saw.
+  app.post('/api/v2/projects/:id/beads/:beadId/retry', async (req, res) => {
+    if (!needProjects(res)) return;
+    const beadId = req.params.beadId;
+    const runId = req.body?.runId;
+    const bad = (error) => res.status(400).json({ error, code: 'invalid' });
+    if (!BEAD_ID_RE.test(beadId)) return bad('invalid bead id');
+    if (typeof runId !== 'string' || !runId || runId.length > 128) return bad('runId must be a non-empty string of at most 128 characters');
+    const project = getProject(db, req.params.id);
+    if (!project || !knownBead(db, project.id, beadId)) return res.status(404).json({ error: 'not found', code: 'not-found' });
+    try {
+      const out = await retryBead(project.id, beadId, { runId });
+      res.status(out.status).json(out.body);
+    } catch (err) {
+      res.status(500).json({ error: err?.message ?? String(err), code: 'error' });
+    }
+  });
+
   // ---- Project hold (frontdesk changes, Task 5). A held project starts no
   // beads (see projects.js); `phoneMayUnhold` is the owner's switch that lets
   // a token-only caller (the phone broker) lift it. Order everywhere: validate,
@@ -2570,6 +2630,8 @@ export async function main() {
   projects.events.on('warning', ({ projectId, message }) => console.warn(`beads: ${projectId} — ${message}`));
   projects.events.on('error', ({ projectId, message }) => console.error(`beads: ${projectId} — ${message}`));
   projects.events.on('started', ({ beadId, runId }) => console.log(`beads: started ${beadId} as run ${runId}`));
+  projects.events.on('retry-now', ({ beadId, runId, capOverridden }) =>
+    console.log(`beads: retry-now started ${beadId} as run ${runId}${capOverridden ? ', past the retry cap' : ''}`));
   projects.events.on('abandoned', ({ beadId, reason }) => console.log(`beads: skipped ${beadId} — ${reason}`));
   projects.events.on('claim-failed', ({ beadId, reason }) => console.warn(`beads: claim of ${beadId} failed — ${reason} (running anyway: our lease is the lock)`));
   projects.events.on('held', ({ mode, ready }) => console.log(`beads: schedule paused (${mode}) — ${ready} ready bead(s) left untouched`));
