@@ -252,7 +252,7 @@ test('w47: a handed-back bead missing from its project\'s last ready snapshot is
   t.after(() => server.close());
   const p = register(db, 'alpha', '/repo/alpha');
   beadRun(db, beadJob(db, p, 'alpha-1'), { outcome: 'handed-back' }); // since closed in bd
-  beadRun(db, beadJob(db, p, 'alpha-2'), { outcome: 'stranded' });
+  beadRun(db, beadJob(db, p, 'alpha-2'), { outcome: 'handed-back' }); // since deferred in bd
   beadRun(db, beadJob(db, p, 'alpha-3'), { outcome: 'handed-back' });
   snap[p.id] = ['alpha-3', 'alpha-9'];
   const r = await req(base(), '/api/v2/inbox');
@@ -286,3 +286,18 @@ test('w47: a bead both waiting and handed back is listed once, under waiting, ca
   assert.equal(r.body.count, 3, 'two branches + one other hand-back');
 });
 
+// Review F1 (2026-12-18): a stranded bead is left claimed in bd, so it is never
+// in `bd ready`. The ready filter must not hide it, or the Inbox loses the one
+// row that says a run died holding the bead.
+test('w47: a stranded bead stays in the inbox after its project is polled', async (t) => {
+  const snap = {};
+  const { db, server, base } = await boot({ projects: readySnapshot(snap) });
+  t.after(() => server.close());
+  const p = register(db, 'alpha', '/repo/alpha');
+  beadRun(db, beadJob(db, p, 'alpha-1'), { outcome: 'stranded' });
+  beadRun(db, beadJob(db, p, 'alpha-2'), { outcome: 'handed-back' });
+  snap[p.id] = ['alpha-9'];
+  const r = await req(base(), '/api/v2/inbox');
+  assert.deepEqual(r.body.handedBack.map((h) => [h.beadId, h.kind]), [['alpha-1', 'stranded']]);
+  assert.equal(r.body.count, 1);
+});
