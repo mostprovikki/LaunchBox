@@ -35,6 +35,7 @@ import { localiseGraphHtml } from './lib/beads-graph.js';
 import { createWorktrees } from './lib/worktree.js';
 import { createBranches } from './lib/branches.js';
 import { runHooksDir } from './lib/run-profile.js';
+import { noteVerdict } from './lib/triage-rules.js';
 import { inboxItems, recordHold, knownBead, latestBeadRun, HOLD_DAYS } from './lib/inbox.js';
 import {
   createProjects, parseProjectConfig, rejectedConfig, CONFIG_FILE, isRefTampered,
@@ -1966,31 +1967,6 @@ export function createApp({
     if (branches) return true;
     res.status(501).json({ error: 'branch review is not available in this instance' });
     return false;
-  };
-
-  // Task 4's skill writes one evidence note per run whose FIRST line is
-  // `run: gates passed|gates failed|no gates — branch <name>`. That fixed form
-  // is deliberate: it is the only thing standing between "the agent says it is
-  // done" and a one-click fast-forward of main. Anything else — prose, an empty
-  // note, no bead at all — reads as `null`, which the page treats as unreviewed.
-  // The skill appends one `run: …` line per run via `bd update --append-notes`,
-  // so a bead accumulates one verdict line per run in chronological order. The
-  // LAST matching line — not the first non-empty line — is this bead's current
-  // verdict: a pass-then-fail bead must read as failed, not be judged forever
-  // by whatever its first run said.
-  const GATES_VERDICT = { 'gates passed': 'passed', 'gates failed': 'failed', 'no gates': 'none' };
-  const noteVerdict = (notes) => {
-    const lines = (notes ?? '').split('\n').map((l) => l.trim()).filter(Boolean);
-    let latest = null;
-    let gates = null;
-    for (const line of lines) {
-      const m = /^run:\s*(gates passed|gates failed|no gates)/i.exec(line);
-      if (m) { latest = line; gates = GATES_VERDICT[m[1].toLowerCase()]; }
-    }
-    // `first` is the field name callers (review.js, tests) use; it now holds
-    // the latest matched verdict line, falling back to the note's first
-    // non-empty line when nothing matched at all (prose, no verdict line yet).
-    return { first: latest ?? (lines[0] ?? null), gates };
   };
 
   const branchName = (req) => {

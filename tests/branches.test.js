@@ -4,9 +4,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, chmodSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, isAbsolute } from 'node:path';
 import { createBranches, parseBeadId, BranchError, unexpectedRefMoves } from '../lib/branches.js';
 
 const g = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8' });
@@ -285,5 +285,199 @@ test('a script a tracked hook runs is sensitive too', async () => {
 
     branchWithCommit(dir, 'scheduler/p-1--sp-hook-target', 'tools/check.mjs', 'edit script');
     assert.deepEqual(await b.sensitivePaths(dir, 'scheduler/p-1--sp-hook-target'), ['tools/check.mjs']);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+// ---- merge-triage read helpers (Task 2a) ----
+function leakHooksDir() {
+  const hooksDir = mkdtempSync(join(tmpdir(), 'cs-hooks-'));
+  mkdirSync(join(hooksDir, 'leak-check'), { recursive: true });
+  writeFileSync(join(hooksDir, 'leak-check', 'leak-check.sh'), '#!/bin/sh\nexit 0\n');
+  return hooksDir;
+}
+// A branch that adds an executable .githooks/post-checkout writing `marker`; the repo points hooksPath at it.
+function hookBranch(dir, name, marker) {
+  g(dir, 'config', 'core.hooksPath', '.githooks');
+  g(dir, 'checkout', '-q', '-b', name);
+  mkdirSync(join(dir, '.githooks'), { recursive: true });
+  const hook = join(dir, '.githooks', 'post-checkout');
+  writeFileSync(hook, `#!/bin/sh\necho ran > "${marker}"\n`);
+  chmodSync(hook, 0o755);
+  g(dir, 'add', '.githooks/post-checkout'); g(dir, 'commit', '-q', '-m', 'add hook');
+  g(dir, 'checkout', '-q', 'main');
+}
+
+test('tipOf returns the full 40-character sha', async () => {
+  const dir = repo();
+  try {
+    branchWithCommit(dir, 'scheduler/p-1--sp-1', 'b.txt', 'feat: b');
+    const sha = await createBranches().tipOf(dir, 'scheduler/p-1--sp-1');
+    assert.match(sha, /^[0-9a-f]{40}$/);
+    assert.equal(sha, g(dir, 'rev-parse', 'scheduler/p-1--sp-1').trim());
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('numstat reports added, deleted and binary', async () => {
+  const dir = repo();
+  try {
+    g(dir, 'checkout', '-q', '-b', 'scheduler/p-1--sp-1');
+    writeFileSync(join(dir, 'a.txt'), 'x\ny\n'); // 1 deleted, 2 added
+    writeFileSync(join(dir, 'new.txt'), '1\n2\n3\n');
+    writeFileSync(join(dir, 'img.bin'), Buffer.from([0, 1, 2, 0, 255]));
+    g(dir, 'add', '-A'); g(dir, 'commit', '-q', '-m', 'change'); g(dir, 'checkout', '-q', 'main');
+    const rows = await createBranches().numstat(dir, 'scheduler/p-1--sp-1');
+    const by = Object.fromEntries(rows.map((r) => [r.path, r]));
+    assert.deepEqual(by['a.txt'], { path: 'a.txt', added: 2, deleted: 1, binary: false });
+    assert.deepEqual(by['new.txt'], { path: 'new.txt', added: 3, deleted: 0, binary: false });
+    assert.deepEqual(by['img.bin'], { path: 'img.bin', added: 0, deleted: 0, binary: true });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('numstat reports a rename as a delete and an add, and never quotes a path', async () => {
+  const dir = repo();
+  try {
+    g(dir, 'checkout', '-q', '-b', 'scheduler/p-1--sp-1');
+    g(dir, 'mv', 'a.txt', 'renamed.txt');
+    writeFileSync(join(dir, 'caf\u00e9.txt'), 'hi\n');
+    g(dir, 'add', '-A'); g(dir, 'commit', '-q', '-m', 'rename'); g(dir, 'checkout', '-q', 'main');
+    const rows = await createBranches().numstat(dir, 'scheduler/p-1--sp-1');
+    const by = Object.fromEntries(rows.map((r) => [r.path, r]));
+    assert.deepEqual(by['a.txt'], { path: 'a.txt', added: 0, deleted: 1, binary: false });
+    assert.deepEqual(by['renamed.txt'], { path: 'renamed.txt', added: 1, deleted: 0, binary: false });
+    assert.deepEqual(by['caf\u00e9.txt'], { path: 'caf\u00e9.txt', added: 1, deleted: 0, binary: false });
+    assert.equal(rows.length, 3);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("diffText, filesAt and fileAt read the branch diff and the default branch's files", async () => {
+  const dir = repo();
+  try {
+    branchWithCommit(dir, 'scheduler/p-1--sp-1', 'b.txt', 'feat: b');
+    const b = createBranches();
+    const text = await b.diffText(dir, 'scheduler/p-1--sp-1');
+    assert.match(text, /^diff --git a\/b\.txt b\/b\.txt/m);
+    assert.match(text, /\+feat: b/);
+    assert.doesNotMatch(text, /\x1b\[/);
+    const files = await b.filesAt(dir);
+    assert.ok(files instanceof Set);
+    assert.deepEqual([...files], ['a.txt']); // b.txt exists only on the branch
+    assert.equal(await b.fileAt(dir, 'a.txt'), 'a\n');
+    assert.equal(await b.fileAt(dir, 'b.txt'), null);
+    assert.equal(await b.fileAt(dir, 'nope/none.txt'), null);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('isAncestor is true only for a commit main already has', async () => {
+  const dir = repo();
+  try {
+    const b = createBranches();
+    const onMain = g(dir, 'rev-parse', 'HEAD').trim();
+    branchWithCommit(dir, 'scheduler/p-1--sp-1', 'b.txt', 'feat: b');
+    const tip = g(dir, 'rev-parse', 'scheduler/p-1--sp-1').trim();
+    assert.equal(await b.isAncestor(dir, onMain), true);
+    assert.equal(await b.isAncestor(dir, tip), false);
+    g(dir, 'merge', '-q', '--ff-only', 'scheduler/p-1--sp-1');
+    assert.equal(await b.isAncestor(dir, tip), true);
+    assert.equal(await b.isAncestor(dir, '0'.repeat(40)), false);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('commonDir is the absolute git common dir, also from a linked worktree', async () => {
+  const dir = repo();
+  const wtRoot = mkdtempSync(join(tmpdir(), 'cs-wt-'));
+  try {
+    const b = createBranches();
+    const want = join(realpathSync(dir), '.git');
+    assert.equal(realpathSync(await b.commonDir(dir)), want);
+    assert.ok(isAbsolute(await b.commonDir(dir)));
+    const wt = join(wtRoot, 'wt');
+    g(dir, 'worktree', 'add', '-q', '--detach', wt, 'main');
+    assert.equal(realpathSync(await b.commonDir(wt)), want);
+  } finally { rmSync(dir, { recursive: true, force: true }); rmSync(wtRoot, { recursive: true, force: true }); }
+});
+
+test('addDetached checks out a sha without running the repo\'s post-checkout hook, and removeWorktree removes it', async () => {
+  const dir = repo();
+  const out = mkdtempSync(join(tmpdir(), 'cs-out-'));
+  try {
+    const marker = join(out, 'marker');
+    hookBranch(dir, 'scheduler/p-1--sp-1', marker);
+    // the hook is only in effect once checked out from the branch, so make main carry it too
+    g(dir, 'merge', '-q', '--ff-only', 'scheduler/p-1--sp-1');
+    const sha = g(dir, 'rev-parse', 'HEAD').trim();
+    const b = createBranches();
+    const wt = join(out, 'wt');
+    await b.addDetached(dir, sha, wt);
+    assert.ok(existsSync(join(wt, '.githooks', 'post-checkout')), 'the sha is checked out');
+    assert.equal(existsSync(marker), false, 'post-checkout hook must not run');
+    await b.removeWorktree(dir, wt);
+    assert.equal(existsSync(wt), false);
+    await b.removeWorktree(dir, wt); // already gone: no throw
+  } finally { rmSync(dir, { recursive: true, force: true }); rmSync(out, { recursive: true, force: true }); }
+});
+
+// Passes with or without the guard: git resolves a relative hooks path against the primary checkout, not the new worktree.
+test("checkLeak never runs the branch's own post-checkout hook", async () => {
+  const dir = repo();
+  const out = mkdtempSync(join(tmpdir(), 'cs-out-'));
+  const hooksDir = leakHooksDir();
+  try {
+    const marker = join(out, 'marker');
+    hookBranch(dir, 'scheduler/p-1--sp-1', marker);
+    const res = await createBranches().checkLeak(dir, 'scheduler/p-1--sp-1', { hooksDir });
+    assert.equal(res.ok, true);
+    assert.equal(existsSync(marker), false, 'post-checkout hook must not run');
+  } finally {
+    rmSync(dir, { recursive: true, force: true }); rmSync(out, { recursive: true, force: true });
+    rmSync(hooksDir, { recursive: true, force: true });
+  }
+});
+
+test('a sensitive path with a non-ASCII name is still listed', async () => {
+  const dir = repo();
+  try {
+    g(dir, 'checkout', '-q', '-b', 'scheduler/p-1--sp-1');
+    mkdirSync(join(dir, '.github', 'workflows'), { recursive: true });
+    writeFileSync(join(dir, '.github', 'workflows', '\u00e9.yml'), 'on: push\n');
+    g(dir, 'add', '-A'); g(dir, 'commit', '-q', '-m', 'wf'); g(dir, 'checkout', '-q', 'main');
+    const got = await createBranches().sensitivePaths(dir, 'scheduler/p-1--sp-1');
+    assert.deepEqual(got, ['.github/workflows/\u00e9.yml']);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("checkLeak ignores a hooks path set in the repo's config", async () => {
+  const dir = repo();
+  const out = mkdtempSync(join(tmpdir(), 'cs-out-'));
+  const hooksDir = leakHooksDir();
+  try {
+    const marker = join(out, 'marker');
+    const absHooks = join(out, 'hooks');
+    mkdirSync(absHooks);
+    const hook = join(absHooks, 'post-checkout');
+    writeFileSync(hook, `#!/bin/sh\necho ran > "${marker}"\n`);
+    chmodSync(hook, 0o755);
+    branchWithCommit(dir, 'scheduler/p-1--sp-1', 'b.txt', 'feat: b'); // before the config: setup checkouts must not fire the hook
+    g(dir, 'config', 'core.hooksPath', absHooks);
+    const res = await createBranches().checkLeak(dir, 'scheduler/p-1--sp-1', { hooksDir });
+    assert.equal(res.ok, true);
+    assert.equal(existsSync(marker), false, 'a configured hooks path must not run');
+  } finally {
+    rmSync(dir, { recursive: true, force: true }); rmSync(out, { recursive: true, force: true });
+    rmSync(hooksDir, { recursive: true, force: true });
+  }
+});
+
+test('a sensitive file renamed out of a protected folder is still listed', async () => {
+  const dir = repo();
+  try {
+    mkdirSync(join(dir, '.github', 'workflows'), { recursive: true });
+    writeFileSync(join(dir, '.github', 'workflows', 'ci.yml'), 'on: push\njobs: {}\n');
+    g(dir, 'add', '-A'); g(dir, 'commit', '-q', '-m', 'ci');
+    g(dir, 'checkout', '-q', '-b', 'scheduler/p-1--sp-1');
+    mkdirSync(join(dir, 'docs'));
+    g(dir, 'mv', '.github/workflows/ci.yml', 'docs/ci.yml');
+    g(dir, 'commit', '-q', '-m', 'move'); g(dir, 'checkout', '-q', 'main');
+    const got = await createBranches().sensitivePaths(dir, 'scheduler/p-1--sp-1');
+    assert.ok(got.includes('.github/workflows/ci.yml'), `got ${JSON.stringify(got)}`);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
