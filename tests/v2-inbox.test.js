@@ -12,6 +12,7 @@ import { openDb, createJob, insertRun, updateRun, createProject } from '../lib/d
 import { createRunner } from '../lib/runner.js';
 import { createScheduler } from '../lib/scheduler.js';
 import { parseBeadId } from '../lib/branches.js';
+import { latestBeadRun } from '../lib/inbox.js';
 import { createApp } from '../server.js';
 
 let currentToken = null;
@@ -53,10 +54,10 @@ function beadJob(db, project, beadId) {
   });
 }
 
-function beadRun(db, job, { outcome, status = 'success', resultText } = {}) {
+function beadRun(db, job, { outcome, status = 'success', resultText, finishedAt } = {}) {
   const run = insertRun(db, { jobId: job.id, status: 'running', trigger: 'bead' });
   return updateRun(db, run.id, {
-    status, finishedAt: new Date().toISOString(), beadOutcome: outcome,
+    status, finishedAt: finishedAt ?? new Date().toISOString(), beadOutcome: outcome,
     meta: resultText === undefined ? null : JSON.stringify({ resultText }),
   });
 }
@@ -281,6 +282,7 @@ test('w47: a bead both waiting and handed back is listed once, under waiting, ca
   const w7 = r.body.waiting.find((w) => w.beadId === 'alpha-7');
   assert.deepEqual(w7.handedBack, {
     kind: 'handed-back', runId: run.id, finishedAt: run.finishedAt, status: 'fail', reason: 'gates red on main',
+    capped: false, until: null,
   });
   assert.equal(r.body.waiting.find((w) => w.beadId === 'alpha-8').handedBack, undefined);
   assert.equal(r.body.count, 3, 'two branches + one other hand-back');
@@ -300,4 +302,70 @@ test('w47: a stranded bead stays in the inbox after its project is polled', asyn
   const r = await req(base(), '/api/v2/inbox');
   assert.deepEqual(r.body.handedBack.map((h) => [h.beadId, h.kind]), [['alpha-1', 'stranded']]);
   assert.equal(r.body.count, 1);
+});
+
+// A refused admission is a `skipped` run with no outcome (lib/runner.js). It is
+// not an attempt, so it must not hide the hand-back before it.
+test('a guard-skipped attempt after a hand-back keeps the bead in the inbox', async (t) => {
+  const { db, server, base } = await boot();
+  t.after(() => server.close());
+  const p = register(db, 'alpha', '/repo/alpha');
+  const job = beadJob(db, p, 'alpha-1');
+  const first = beadRun(db, job, { outcome: 'handed-back', status: 'fail' });
+  beadRun(db, job, { status: 'skipped' });
+  const r = await req(base(), '/api/v2/inbox');
+  assert.deepEqual(r.body.handedBack.map((h) => [h.beadId, h.runId]), [['alpha-1', first.id]]);
+});
+
+test('latestBeadRun skips skipped rows and returns the newest real run', async (t) => {
+  const { db, server } = await boot();
+  t.after(() => server.close());
+  const p = register(db, 'alpha', '/repo/alpha');
+  const job = beadJob(db, p, 'alpha-1');
+  assert.equal(latestBeadRun(db, p.id, 'alpha-1'), null);
+  beadRun(db, job, { outcome: 'closed' });
+  const real = beadRun(db, job, { outcome: 'handed-back', status: 'fail' });
+  beadRun(db, job, { status: 'skipped' });
+  assert.deepEqual(latestBeadRun(db, p.id, 'alpha-1'), {
+    runId: real.id, status: 'fail', beadOutcome: 'handed-back', finishedAt: real.finishedAt,
+  });
+  assert.equal(latestBeadRun(db, p.id, 'nope'), null);
+});
+
+test('a run in flight still takes the bead out', async (t) => {
+  const { db, server, base } = await boot();
+  t.after(() => server.close());
+  const p = register(db, 'alpha', '/repo/alpha');
+  const job = beadJob(db, p, 'alpha-1');
+  beadRun(db, job, { outcome: 'handed-back', status: 'fail' });
+  insertRun(db, { jobId: job.id, status: 'running', trigger: 'bead' });
+  const r = await req(base(), '/api/v2/inbox');
+  assert.deepEqual(r.body.handedBack, []);
+});
+
+test('a capped hand-back says so, with the time its cooldown ends', async (t) => {
+  const branches = fakeBranches({ '/repo/alpha': ['scheduler/alpha-abc--alpha-7'] });
+  const { db, server, base } = await boot({ branches });
+  t.after(() => server.close());
+  const p = register(db, 'alpha', '/repo/alpha');
+  const t0 = Date.now();
+  const ago = (h) => new Date(t0 - h * 3600e3).toISOString();
+  let newest;
+  for (const id of ['alpha-1', 'alpha-7']) {
+    const job = beadJob(db, p, id);
+    beadRun(db, job, { outcome: 'handed-back', status: 'fail', finishedAt: ago(5) });
+    beadRun(db, job, { outcome: 'handed-back', status: 'fail', finishedAt: ago(3) });
+    newest = beadRun(db, job, { outcome: 'handed-back', status: 'fail', finishedAt: ago(1) });
+  }
+  const until = new Date(Date.parse(newest.finishedAt) + 24 * 3600e3).toISOString();
+  beadRun(db, beadJob(db, p, 'alpha-2'), { outcome: 'handed-back', status: 'fail' });
+  const r = await req(base(), '/api/v2/inbox');
+  const row = (id) => r.body.handedBack.find((h) => h.beadId === id);
+  assert.equal(row('alpha-1').capped, true);
+  assert.equal(row('alpha-1').until, until);
+  assert.equal(row('alpha-2').capped, false);
+  assert.equal(row('alpha-2').until, null);
+  const w = r.body.waiting.find((x) => x.beadId === 'alpha-7').handedBack;
+  assert.equal(w.capped, true);
+  assert.equal(w.until, until);
 });
