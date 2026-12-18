@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { tmpData } from './helpers.js';
 import {
   openDb, createProject, createJob, insertRun, updateRun, getRun, setTriageMode, setProjectHold,
-  latestTriage, listTriage, claimTriage, updateTriage, getSetting,
+  latestTriage, listTriage, claimTriage, updateTriage, getSetting, getJob, updateJob,
 } from '../lib/db.js';
 import { createBranches } from '../lib/branches.js';
 import { branchFor } from '../lib/worktree.js';
@@ -54,7 +54,7 @@ function fakeRunner(db, { skip = null, endAtStart = null, queue = false } = {}) 
 }
 
 const waitFor = async (fn, what = 'condition') => {
-  for (let i = 0; i < 400; i++) { if (fn()) return; await new Promise((r) => setTimeout(r, 10)); }
+  for (let i = 0; i < 1500; i++) { if (fn()) return; await new Promise((r) => setTimeout(r, 10)); }
   throw new Error('timed out waiting for ' + what);
 };
 const ONSINCE = '2026-12-01T00:00:00.000Z';
@@ -90,7 +90,7 @@ function world({ mode = 'shadow', config = { gates: 'npm test' }, notes, outcome
   const cleanup = () => { triage.stop(); db.close?.(); rmSync(dir, { recursive: true, force: true }); rmSync(root, { recursive: true, force: true }); };
   const settle = () => triage.onSettled({ projectId: project.id, beadId: 'sp-1', outcome: 'closed' });
   const mainSha = () => g(dir, 'rev-parse', 'main').trim();
-  return { beads, db, dir, root, project, branch, tip, triage, runner, vote, cleanup, settle, mainSha, bdState, closeRun, real };
+  return { beadJob, beads, db, dir, root, project, branch, tip, triage, runner, vote, cleanup, settle, mainSha, bdState, closeRun, real };
 }
 
 test('a closed bead in a shadow project is reviewed and recorded, and nothing merges', async () => {
@@ -409,6 +409,41 @@ test('the reviewer reads the bead text kept at launch, not what bd says now', as
     assert.ok(prompt.includes('gate command is `npm test`'), 'the prompt names the project gate command');
     w.runner.finish('rv-1', 'ok', w.vote());
     await p;
+  } finally { w.cleanup(); }
+});
+
+test('the prompt names the gate command the run was launched with', async () => {
+  const w = world();
+  try {
+    updateJob(w.db, w.beadJob.id, { params: { ...getJob(w.db, w.beadJob.id).params, _gates: 'make check' } });
+    const p = w.settle();
+    await waitFor(() => w.runner.starts.length === 1);
+    const { prompt } = w.runner.starts[0].job.params;
+    assert.ok(prompt.includes('gate command is `make check`'));
+    assert.equal(prompt.includes('gate command is `npm test`'), false);
+    w.runner.finish('rv-1', 'ok', w.vote());
+    await p;
+  } finally { w.cleanup(); }
+});
+
+test('a reviewer run that is dropped from the queue ends the review', { timeout: 15_000 }, async () => {
+  const w = world({ runOpts: { queue: true }, triageOpts: { reviewWaitMs: 30 } });
+  try {
+    const two = addBead(w, 'sp-2');
+    const p = w.settle();
+    await waitFor(() => w.runner.starts.length === 1, 'reviewer start');
+    w.db.prepare("DELETE FROM runs WHERE id = 'rv-1'").run();
+    w.runner.events.emit('change');
+    await p;
+    const row = latestTriage(w.db, w.project.id, w.branch);
+    assert.equal(row.state, 'done'); assert.equal(row.vote, 'full'); assert.equal(row.voteSource, 'fallback');
+    assert.equal(w.runner.events.listenerCount('change'), 0);
+    const q = w.triage.triageBranch(w.project.id, two.branch);
+    await waitFor(() => w.runner.starts.length === 2, 'second branch is triaged');
+    w.db.prepare("UPDATE runs SET status = 'skipped' WHERE id = 'rv-2'").run();
+    w.runner.events.emit('change');
+    await q;
+    assert.equal(latestTriage(w.db, w.project.id, two.branch).voteSource, 'fallback');
   } finally { w.cleanup(); }
 });
 

@@ -9,7 +9,7 @@ import { tmpData } from './helpers.js';
 import { openDb, createProject, createJob, insertRun, updateRun } from '../lib/db.js';
 import { createBranches } from '../lib/branches.js';
 import {
-  evaluateRules, matchesAlways, gateFiles, noteVerdict, verdictSince, gatherSignals, RULES,
+  evaluateRules, matchesAlways, addsLeakAllow, gateFiles, noteVerdict, verdictSince, gatherSignals, RULES,
 } from '../lib/triage-rules.js';
 
 const TIP = 'a'.repeat(40);
@@ -101,6 +101,16 @@ test('a diff that adds a gitleaks:allow marker fails rule 8', () => {
   const missing = sig(); delete missing.leakAllow;
   assert.equal(rule(missing, 8).ok, false);
   assert.equal(rule(missing, 8).reason, 'the diff could not be read');
+});
+
+test('an added line that starts with ++ is still scanned for gitleaks:allow', () => {
+  const hdr = '--- a/k.txt\n+++ b/k.txt\n@@ -1 +1,2 @@\n';
+  assert.equal(addsLeakAllow(hdr + '+++ x # gitleaks:allow\n'), true, 'content starting with ++ after the hunk header');
+  assert.equal(addsLeakAllow(hdr + ' gitleaks:allow\n-gitleaks:allow'), false, 'context and removed lines are not added lines');
+  assert.equal(addsLeakAllow(hdr + '+++gitleaks:allow'), true);
+  assert.equal(addsLeakAllow('--- /dev/null\n+++ b/gitleaks:allow.txt\n@@ -0,0 +1 @@\n+fine\n'), false, 'a file NAME in the header does not count');
+  assert.equal(addsLeakAllow('--- a/x\n+++ b/x\n+ok # Gitleaks:Allow\n'), true);
+  assert.equal(addsLeakAllow('-gitleaks:allow\n+nothing'), false);
 });
 
 test('a branch that only adds tests passes rule 6', () => {

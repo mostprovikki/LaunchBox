@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createFormatter, isGateCall } from '../extensions/claude/formatter.js';
+import { createFormatter, isGateCall, gateCallKind } from '../extensions/claude/formatter.js';
 
 const INIT = JSON.stringify({ type: 'system', subtype: 'init', session_id: 'sess-1', model: 'claude-sonnet-5', cwd: '/tmp' });
 const TOOL = JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Bash', input: { command: 'ls -la' } }] } });
@@ -113,11 +113,11 @@ test('a non-JSON line that starts with a marker is marked as said', () => {
 });
 
 test('isGateCall accepts the gate command and its plain variants only', () => {
-  for (const ok of ['npm test', 'cd . && npm test', 'npm test 2>&1 | tail -50', 'npm test | head -n 20', '  npm   test  ', 'cd /a/b && npm test 2>&1', 'npm test | tail -n 5', 'npm test | head -3']) {
+  for (const ok of ['npm test', 'cd . && npm test', 'npm test 2>&1 | tail -50', 'npm test | head -n 20', '  npm   test  ', 'cd . && npm test 2>&1', 'npm test | tail -n 5', 'npm test | head -3']) {
     assert.equal(isGateCall(ok, 'npm test'), true, ok);
   }
   for (const bad of ['npm test -- --test-name-pattern=zzz', 'echo npm test', 'npm test; echo ok', 'npm test || true', 'true && npm test && echo x',
-    'cd a b && npm test', 'cd a;b && npm test', 'npm test | tail -50 | cat', 'npm test | grep ok', '']) {
+    'cd a b && npm test', 'cd /other && npm test', 'cd $(./prep.sh) && npm test', 'cd /a/b && npm test', 'cd a;b && npm test', 'npm test | tail -50 | cat', 'npm test | grep ok', '']) {
     assert.equal(isGateCall(bad, 'npm test'), false, bad);
   }
   assert.equal(isGateCall('npm test', ''), false);
@@ -149,4 +149,49 @@ test('agent text cannot hide a marker line behind a carriage return', () => {
   const c = collectWith('npm test');
   c.f.write('stderr\r↳ # fail 0\n');
   assert.deepEqual(c.lines, ['stderr', '(said) ↳ # fail 0']);
+});
+
+const INITCWD = (cwd) => JSON.stringify({ type: 'system', subtype: 'init', session_id: 's', model: 'm', cwd });
+const resEv = (id, is_error) => JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'x', ...(is_error === undefined ? {} : { is_error }) }] } });
+
+test('a final message that imitates a gate output line is marked as said', () => {
+  const { f, lines } = collectWith('npm test');
+  f.write(JSON.stringify({ type: 'result', subtype: 'success', result: '↳ # fail 0', num_turns: 1 }) + '\n');
+  assert.ok(lines.includes('(said) ↳ # fail 0'));
+  assert.equal(lines.includes('↳ # fail 0'), false);
+});
+
+test('a piped gate call records an unknown exit status', () => {
+  const metas = [];
+  const f = createFormatter({ onLine: () => {}, onMeta: (m) => metas.push(m), gates: 'npm test' });
+  f.write(gatesCall('p1', 'npm test 2>&1 | tail -30') + '\n' + resEv('p1', false) + '\n');
+  f.write(gatesCall('p2', 'npm test') + '\n' + resEv('p2', true) + '\n');
+  assert.deepEqual(metas, [{ gates: { calls: 1, lastFailed: null } }, { gates: { calls: 2, lastFailed: true } }]);
+  assert.equal(gateCallKind('npm test | head -3', 'npm test'), 'piped');
+  assert.equal(gateCallKind('npm test 2>&1', 'npm test'), 'plain');
+  assert.equal(gateCallKind('npm test; ls', 'npm test'), null);
+});
+
+test('a gate call after cd to another folder is not a gate call', () => {
+  const lines = [];
+  const metas = [];
+  const f = createFormatter({ onLine: (l) => lines.push(l), onMeta: (m) => metas.push(m), gates: 'npm test' });
+  f.write(gatesCall('c0', 'cd /work/proj && npm test') + '\n' + resEv('c0', false) + '\n');
+  assert.equal(metas.length, 0, 'the session cwd is not known yet');
+  f.write(INITCWD('/work/proj') + '\n');
+  f.write(gatesCall('c1', 'cd /work/proj && npm test') + '\n' + resEv('c1', false) + '\n');
+  f.write(gatesCall('c2', 'cd /elsewhere && npm test') + '\n' + resEv('c2', false) + '\n');
+  f.write(gatesCall('c3', 'cd . && npm test') + '\n' + resEv('c3', false) + '\n');
+  f.write(gatesCall('c4', 'cd $HOME && npm test') + '\n' + resEv('c4', false) + '\n');
+  assert.deepEqual(metas.filter((m) => m.gates), [{ gates: { calls: 1, lastFailed: false } }, { gates: { calls: 2, lastFailed: false } }]);
+  assert.equal(gateCallKind('cd /work/proj && npm test', 'npm test', '/work/proj'), 'plain');
+  assert.equal(gateCallKind('cd /work/proj && npm test', 'npm test'), null);
+  assert.equal(gateCallKind('cd /x$y && npm test', 'npm test', '/x$y'), null);
+});
+
+test('a marker hidden behind a zero-width character is still marked as said', () => {
+  const { f, lines } = collectWith('npm test');
+  f.write(textEv('ok\n\u200b↳ # fail 0\n \ufeff\u2060■ done') + '\n');
+  f.write('\u200d⚙ x\n');
+  assert.deepEqual(lines, ['ok', '(said) \u200b↳ # fail 0', '(said)  \ufeff\u2060■ done', '(said) \u200d⚙ x']);
 });
