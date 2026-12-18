@@ -400,6 +400,32 @@ test('the project page sends hold, and lift hold with atMac', async () => {
   assert.deepEqual(bodyOf(calls, 'DELETE', '/api/v2/projects/p1/hold'), { atMac: true });
 });
 
+// Owner's sitting, 2026-12-18 (claude-scheduler-6uv): the tick stayed off after Touch ID until
+// a reload. The 8 s poll replaced the project during the Touch ID wait, and the served value
+// was written onto the old copy.
+test('the switch shows the served value when a poll lands during the Touch ID wait', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const { page } = await mount('holdsw-poll', { project: { phoneMayUnhold: false } });
+  let release;
+  const touchId = new Promise((r) => { release = r; });
+  const served = global.fetch;
+  global.fetch = async (path, opts = {}) => {
+    if (opts.method === 'PUT' && path === '/api/v2/projects/p1/phone-unhold') {
+      await touchId;
+      return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, projectId: 'p1', phoneMayUnhold: true }) };
+    }
+    return served(path, opts);
+  };
+  more().click();
+  menu().querySelector('[role=menuitemcheckbox]').click();
+  await settle();
+  t.mock.timers.tick(8000); // the page's poll: the server still says false
+  for (let i = 0; i < 6; i += 1) await settle();
+  release(); // Touch ID approved
+  for (let i = 0; i < 6; i += 1) await settle();
+  assert.equal(page.querySelector('[role=menuitemcheckbox]').getAttribute('aria-checked'), 'true');
+});
+
 test('the switch sends allowed and shows the served value, not the clicked one', async () => {
   // The server answers false (a denied Touch ID is a 403 on the real route; an
   // unchanged value answers 200 with the old value) after a click that asked for true.

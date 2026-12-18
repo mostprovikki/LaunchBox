@@ -206,11 +206,13 @@ async function removeProject(p) {
 }
 
 // The switch asks for the opposite of what is served, then shows what the
-// server says now. A denied Touch ID leaves it as it was.
+// server says now. A denied Touch ID leaves it as it was. The answer goes onto
+// state.project, not onto `p`: the 8 s poll replaces the project object while
+// Touch ID waits, and paint() draws state.project (claude-scheduler-6uv).
 async function togglePhoneUnhold(p) {
   try {
     const out = await api('PUT', `/api/v2/projects/${encodeURIComponent(p.id)}/phone-unhold`, { allowed: !p.phoneMayUnhold });
-    if (typeof out?.phoneMayUnhold === 'boolean') p.phoneMayUnhold = out.phoneMayUnhold;
+    if (typeof out?.phoneMayUnhold === 'boolean' && state.project?.id === p.id) state.project.phoneMayUnhold = out.phoneMayUnhold;
   } catch (err) {
     toast(failureToast(err) ?? 'could not change that setting', 'err');
   }
