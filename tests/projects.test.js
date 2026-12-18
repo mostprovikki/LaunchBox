@@ -2222,3 +2222,125 @@ test('explain names the hold', () => {
   setProjectHold(db, project.id, '2026-12-18T10:00:00.000Z');
   assert.match(projects.explain(getProject(db, project.id)).join(' '), /on hold since 2026-12-18T10:00:00\.000Z/);
 });
+
+// Task 8 (frontdesk): retry-now is `pollProject` with `only`, so every guard of
+// the normal path still applies.
+function onlySetup(ids, opts = {}) {
+  return setup({
+    ...opts,
+    bdHandlers: {
+      ready: { stdout: readyRows(...ids) },
+      show: ({ args }) => ({ stdout: readyRows(args[1]) }),
+      update: ({ args }) => ({ stdout: readyRows(args[1]) }),
+    },
+  });
+}
+
+// Seeds RETRY_CAP handed-back runs for a bead, as the retry-cap test above does.
+function seedCapped(db, projectId, beadId, clock) {
+  const job = findJobByBead(db, projectId, beadId);
+  const oneHourAgo = new Date(clock - 3600e3).toISOString();
+  db.prepare('DELETE FROM runs WHERE jobId = ?').run(job.id);
+  for (let i = 0; i < RETRY_CAP; i++) {
+    const r = insertRun(db, { jobId: job.id, status: 'fail', trigger: 'beads' });
+    db.prepare('UPDATE runs SET createdAt = ? WHERE id = ?').run(new Date(clock - (RETRY_CAP - i) * 3600e3).toISOString(), r.id);
+    updateRun(db, r.id, { status: 'fail', beadOutcome: 'handed-back', finishedAt: oneHourAgo });
+  }
+}
+
+// Gets a bead's job row to exist, then caps it.
+async function cappedBead(clockRef) {
+  const ctx = onlySetup(['sp-1', 'sp-2']);
+  const projects = createProjects({ db: ctx.db, beads: ctx.beads, runner: ctx.runner, now: () => clockRef.t });
+  const first = await projects.pollProject(ctx.project.id, { only: 'sp-1' });
+  const finished = new Promise((resolve) => projects.events.once('finished', resolve));
+  ctx.runner.finish(first.started[0].runId, 'fail');
+  await finished;
+  seedCapped(ctx.db, ctx.project.id, 'sp-1', clockRef.t);
+  return { ...ctx, projects };
+}
+
+test('only starts exactly the named bead when several are ready', async () => {
+  const { projects, project, runner } = onlySetup(['sp-1', 'sp-2', 'sp-3'], { config: { ...CONFIG, maxConcurrent: 3 } });
+  const r = await projects.pollProject(project.id, { only: 'sp-2' });
+  assert.equal(r.started.length, 1);
+  assert.equal(r.started[0].beadId, 'sp-2');
+  assert.equal(runner.starts.length, 1);
+  assert.equal(r.ready.length, 3, 'ready counts still come from the full list');
+  assert.equal(r.refusal, null);
+});
+
+test('only with a bead not in bd ready refuses not-ready and starts nothing', async () => {
+  const { projects, project, runner } = onlySetup(['sp-1']);
+  const r = await projects.pollProject(project.id, { only: 'sp-9' });
+  assert.equal(r.started.length, 0);
+  assert.equal(runner.starts.length, 0);
+  assert.equal(r.refusal.code, 'not-ready');
+});
+
+test('capOverride starts a capped bead once, and the cap applies again after it hands back', async () => {
+  const clockRef = { t: Date.UTC(2026, 10, 1, 12, 0, 0) };
+  const { db, projects, project, runner } = await cappedBead(clockRef);
+  const before = runner.starts.length;
+
+  const plain = await projects.pollProject(project.id, { only: 'sp-1' });
+  assert.equal(runner.starts.length, before);
+  assert.equal(plain.refusal.code, 'refused');
+  assert.match(plain.refusal.reason, /handed back 3 times/);
+
+  const r = await projects.pollProject(project.id, { only: 'sp-1', capOverride: true });
+  assert.equal(r.started.length, 1);
+  assert.equal(r.started[0].capOverridden, true);
+  assert.equal(runner.starts.length, before + 1);
+
+  const finished = new Promise((resolve) => projects.events.once('finished', resolve));
+  runner.finish(r.started[0].runId, 'fail');
+  await finished;
+  // The fake runner does not stamp status or finishedAt, as the real one does.
+  db.prepare("UPDATE runs SET status = 'fail', finishedAt = ? WHERE id = ?").run(new Date(clockRef.t).toISOString(), r.started[0].runId);
+  const again = await projects.pollProject(project.id, { only: 'sp-1' });
+  assert.equal(runner.starts.length, before + 1, 'the cap applies again');
+  assert.match(again.refusal.reason, /handed back 3 times/);
+});
+
+test('capOverride without only is ignored', async () => {
+  const clockRef = { t: Date.UTC(2026, 10, 1, 12, 0, 0) };
+  const { projects, project, runner } = await cappedBead(clockRef);
+  const before = runner.starts.length;
+  const r = await projects.pollProject(project.id, { capOverride: true });
+  assert.equal(runner.starts.some((s, i) => i >= before && s.job.params._beadId === 'sp-1'), false);
+  assert.match(r.skipped.find((s) => s.beadId === 'sp-1').reason, /handed back 3 times/);
+});
+
+test('only on a held project refuses project-held', async () => {
+  const { db, projects, project, runner } = onlySetup(['sp-1']);
+  setProjectHold(db, project.id, '2026-12-18T10:00:00.000Z');
+  const r = await projects.pollProject(project.id, { only: 'sp-1' });
+  assert.equal(runner.starts.length, 0);
+  assert.equal(r.refusal.code, 'project-held');
+});
+
+test('only under a global pause refuses paused', async () => {
+  const ctx = onlySetup(['sp-1']);
+  const paused = createProjects({ db: ctx.db, beads: ctx.beads, runner: ctx.runner, pause: fakePause('hold') });
+  const r = await paused.pollProject(ctx.project.id, { only: 'sp-1' });
+  assert.equal(ctx.runner.starts.length, 0);
+  assert.equal(r.refusal.code, 'paused');
+});
+
+test("only at the project's limit refuses at-limit", async () => {
+  const { projects, project, runner } = onlySetup(['sp-1', 'sp-2']); // maxConcurrent 1
+  await projects.pollProject(project.id, { only: 'sp-1' });
+  const r = await projects.pollProject(project.id, { only: 'sp-2' });
+  assert.equal(runner.starts.length, 1);
+  assert.equal(r.refusal.code, 'at-limit');
+});
+
+test('a retry-now run uses the beads trigger', async () => {
+  const { projects, project, runner } = onlySetup(['sp-1']);
+  const events = [];
+  projects.events.on('retry-now', (e) => events.push(e));
+  const r = await projects.pollProject(project.id, { only: 'sp-1', capOverride: true });
+  assert.equal(runner.starts[0].trigger, 'beads');
+  assert.deepEqual(events, [{ projectId: project.id, beadId: 'sp-1', runId: r.started[0].runId, capOverridden: false }]);
+});
