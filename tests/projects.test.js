@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { runHooksDir, installRunHooks } from '../lib/run-profile.js';
 import { EventEmitter } from 'node:events';
 import { tmpData, tmpDir, fakeBd, bdReadyRow } from './helpers.js';
-import { openDb, createProject as createProjectRow, getProject, updateProject, setProjectHold, listProjects, getLease, listJobs, acquireLease, getRunUsage, recordRunUsage, avgDeltaForJob, setSetting, getRun, insertRun, updateRun, findJobByBead, BEAD_OUTCOMES } from '../lib/db.js';
+import { openDb, createProject as createProjectRow, getProject, updateProject, setProjectHold, listProjects, getLease, listJobs, acquireLease, getRunUsage, recordRunUsage, avgDeltaForJob, setSetting, getRun, insertRun, updateRun, findJobByBead, listRuns, BEAD_OUTCOMES } from '../lib/db.js';
 import { createBeads } from '../lib/beads.js';
 import { createBranches } from '../lib/branches.js';
 import { branchFor } from '../lib/worktree.js';
@@ -2343,4 +2343,62 @@ test('a retry-now run uses the beads trigger', async () => {
   const r = await projects.pollProject(project.id, { only: 'sp-1', capOverride: true });
   assert.equal(runner.starts[0].trigger, 'beads');
   assert.deepEqual(events, [{ projectId: project.id, beadId: 'sp-1', runId: r.started[0].runId, capOverridden: false }]);
+});
+
+// --- workWaiting (frontdesk Task 9) ----------------------------------------
+// Whether some project has a ready bead the poller would start; keeps the Mac
+// awake in `auto` mode.
+function waitingSetup(ids = ['sp-1'], opts = {}) {
+  return setup({
+    ...opts,
+    bdHandlers: {
+      ready: { stdout: readyRows(...ids) },
+      show: ({ args }) => ({ stdout: readyRows(args[1]) }),
+      update: ({ args }) => ({ stdout: readyRows(args[1]) }),
+    },
+  });
+}
+
+test('workWaiting is false before the first poll', () => {
+  const { projects } = waitingSetup();
+  assert.equal(projects.workWaiting(), false);
+});
+
+test('workWaiting is true for an active project with a startable ready bead', async () => {
+  const { db, projects, project } = waitingSetup();
+  setProjectHold(db, project.id, '2026-12-18T10:00:00.000Z'); // read the ready list, start nothing
+  await projects.pollProject(project.id);
+  setProjectHold(db, project.id, null);
+  assert.equal(projects.workWaiting(), true);
+});
+
+test('workWaiting ignores a held project\'s beads', async () => {
+  const { db, projects, project } = waitingSetup();
+  setProjectHold(db, project.id, '2026-12-18T10:00:00.000Z');
+  await projects.pollProject(project.id);
+  assert.equal(projects.readyIdsFor(project.id).size, 1);
+  assert.equal(projects.workWaiting(), false);
+});
+
+test('workWaiting ignores a capped bead', async () => {
+  const clockRef = { t: Date.now() };
+  const ctx = onlySetup(['sp-1']);
+  const projects = createProjects({ db: ctx.db, beads: ctx.beads, runner: ctx.runner, now: () => clockRef.t });
+  const first = await projects.pollProject(ctx.project.id, { only: 'sp-1' });
+  const finished = new Promise((resolve) => projects.events.once('finished', resolve));
+  ctx.runner.finish(first.started[0].runId, 'fail');
+  await finished;
+  assert.equal(projects.workWaiting(), true, 'before the cap the bead still counts');
+  seedCapped(ctx.db, ctx.project.id, 'sp-1', clockRef.t);
+  assert.equal(projects.workWaiting(), false);
+});
+
+test('workWaiting ignores a bead whose newest run a guard skipped (budget block)', async () => {
+  const { db, projects, project } = waitingSetup(['sp-1'], { runnerOpts: { status: 'skipped' } });
+  const r = await projects.pollProject(project.id);
+  assert.equal(r.started.length, 0);
+  assert.equal(projects.workWaiting(), true, 'a skip with no reason recorded is not a known block');
+  const run = listRuns(db, { jobId: findJobByBead(db, project.id, 'sp-1').id })[0];
+  db.prepare('UPDATE runs SET meta = ? WHERE id = ?').run(JSON.stringify({ skipReason: 'budget: 5h window at 90%' }), run.id);
+  assert.equal(projects.workWaiting(), false);
 });

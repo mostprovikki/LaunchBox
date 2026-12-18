@@ -2613,7 +2613,9 @@ export async function main() {
   const scheduler = createScheduler({ db, runner, usage, pause });
   scheduler.start();
   usage.start();
-  const awake = createAwake({ db, runner, scheduler, usage, pause });
+  // awake.refresh() runs before `projects` exists; the closure reads it late.
+  let projectsRef = null;
+  const awake = createAwake({ db, runner, scheduler, usage, pause, workWaiting: () => projectsRef?.workWaiting() ?? false });
   awake.refresh();
 
   // Task sources (M4a). `bdPath` is read through a closure on every call so a
@@ -2623,6 +2625,8 @@ export async function main() {
   // The review queue's list/merge/delete over scheduler/* bead branches.
   const branches = createBranches();
   const projects = createProjects({ db, beads, runner, worktrees, pause, branches });
+  projectsRef = projects;
+  projects.events.on('change', () => awake.refresh());
   // A daemon that swallows these is a daemon that polls silently and tells nobody
   // why nothing ran. Busy is logged as the routine event it is, not as a fault.
   projects.events.on('busy', ({ projectId, consecutive }) =>

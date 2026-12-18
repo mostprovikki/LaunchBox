@@ -10,12 +10,12 @@ function setup({ nextFire = null, running = 0, usage = null } = {}) {
   const dir = tmpData();
   const db = openDb(join(dir, 'test.db'));
   const spawnFn = fakeSpawn();
-  const state = { running, nextFire };
+  const state = { running, nextFire, waiting: false };
   const runner = { runningCount: () => state.running, events: new EventEmitter() };
   const scheduler = { nextFire: () => state.nextFire };
   let t = Date.now();
   const clock = { now: () => t, advance: (ms) => { t += ms; } };
-  const awake = createAwake({ db, runner, scheduler, usage, spawnFn, now: clock.now });
+  const awake = createAwake({ db, runner, scheduler, usage, spawnFn, now: clock.now, workWaiting: () => state.waiting });
   return { db, spawnFn, runner, state, awake, clock };
 }
 
@@ -139,5 +139,44 @@ test('auto: enabled job with a future fire holds awake; paused releases', () => 
   assert.equal(awake.refresh().active, true);
 
   updateJob(db, job.id, { enabled: false });
+  assert.equal(awake.refresh().active, false);
+});
+
+// frontdesk Task 9: auto also holds while an active project has a ready bead it would start.
+test('auto holds the Mac awake while an active project has a startable ready bead', () => {
+  const { awake, state } = setup();
+  awake.set({ mode: 'auto' });
+  assert.equal(awake.status().active, false);
+  state.waiting = true;
+  assert.equal(awake.refresh().active, true);
+  state.waiting = false;
+  assert.equal(awake.refresh().active, false);
+});
+
+test('auto does not hold awake for a held project\'s beads', () => {
+  // workWaiting is the projects module's answer; a held project reports false.
+  const { awake, state } = setup();
+  state.waiting = false;
+  assert.equal(awake.set({ mode: 'auto' }).active, false);
+});
+
+test('auto does not hold awake for a capped bead', () => {
+  const { awake, state } = setup();
+  state.waiting = false; // a capped bead makes workWaiting false
+  assert.equal(awake.set({ mode: 'auto' }).active, false);
+});
+
+test('a project blocked by the budget guard does not keep the Mac awake', () => {
+  const { awake, state } = setup();
+  state.waiting = false; // a budget-skipped bead makes workWaiting false
+  assert.equal(awake.set({ mode: 'auto' }).active, false);
+});
+
+test('auto lets go when the schedule is paused, even with beads waiting', () => {
+  const { db, awake, state } = setup();
+  state.waiting = true;
+  awake.set({ mode: 'auto' });
+  assert.equal(awake.status().active, true);
+  setSetting(db, 'paused', '1');
   assert.equal(awake.refresh().active, false);
 });
