@@ -10,7 +10,7 @@ import { readFileSync, mkdirSync, writeFileSync, rmSync, realpathSync } from 'no
 import { readdir, readFile } from 'node:fs/promises';
 import {
   openDb, listRuns, getSetting, setSetting, recordRunUsage,
-  createProject, getProject, acquireLease, listJobsByProject, createJob, getJob, findJobByBead,
+  createProject, getProject, setProjectHold, acquireLease, listJobsByProject, createJob, getJob, findJobByBead,
   listJobs, listProjects, insertRun, updateRun, upsertSession,
 } from '../lib/db.js';
 import { createBeads } from '../lib/beads.js';
@@ -2513,4 +2513,29 @@ test('a settings save with one bad key writes none of the good ones', async (t) 
     assert.equal(getSetting(db, 'usagePollSec'), beforePoll, JSON.stringify(bad));
     assert.equal(getSetting(db, 'reserveFiveHourPct'), beforeReserve, JSON.stringify(bad));
   }
+});
+
+// frontdesk review F2: "Run again now" calls this route with trigger 'manual',
+// which checks no hold, so a held project's bead must be refused here.
+test("Run again now on a held project's bead starts nothing", async (t) => {
+  const { server, base, db, spawnFn } = await boot();
+  t.after(() => server.close());
+  const project = createProject(db, { name: 'repo', path: '/repo', state: 'active' });
+  const bead = createJob(db, {
+    name: 'repo: do the thing',
+    type: 'claude',
+    params: { prompt: 'work on sp-1', permMode: 'acceptEdits', _beadId: 'sp-1', _projectId: project.id },
+    schedule: { type: 'once', at: new Date().toISOString() },
+    enabled: false,
+    cwd: tmpdir(),
+  });
+  setProjectHold(db, project.id, new Date().toISOString());
+  const r = await req(base(), 'POST', `/api/jobs/${bead.id}/run`);
+  assert.equal(r.status, 409);
+  assert.equal(r.body.code, 'project-held');
+  assert.equal(listRuns(db, { jobId: bead.id }).length, 0, 'nothing may be recorded');
+  assert.equal(spawnFn.calls.length, 0, 'nothing may be spawned');
+  // An ordinary job on the same route is not affected.
+  const plain = (await req(base(), 'POST', '/api/jobs', jobPayload())).body;
+  assert.equal((await req(base(), 'POST', `/api/jobs/${plain.id}/run`)).status, 202);
 });

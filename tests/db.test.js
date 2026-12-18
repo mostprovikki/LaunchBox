@@ -12,7 +12,7 @@ import {
   BEAD_OUTCOMES,
   createProject, listProjects, getProject, getProjectByPath, updateProject, deleteProject,
   acquireLease, getLease, listLeases, releaseLease, completeLease, attachLeaseRun,
-  releaseOrphanLeases,
+  releaseOrphanLeases, setProjectHold, setPhoneMayUnhold,
 } from '../lib/db.js';
 
 function freshDb() {
@@ -400,4 +400,47 @@ test('cleanupAll wipes projects and leases too', () => {
   assert.equal(listProjects(db).length, 0);
   assert.equal(listLeases(db).length, 0);
   assert.equal(getSetting(db, 'keepMe'), 'yes', 'settings survive a cleanup');
+});
+
+test('the hold and the switch survive a reopen, and an old database gains both columns', () => {
+  const path = join(tmpData(), 'hold.db');
+  let db = openDb(path);
+  const p = createProject(db, { name: 'r', path: '/r' });
+  assert.equal(p.heldAt, null);
+  assert.equal(p.phoneMayUnhold, false);
+  assert.equal(setProjectHold(db, p.id, '2026-12-18T10:00:00.000Z').heldAt, '2026-12-18T10:00:00.000Z');
+  assert.equal(setPhoneMayUnhold(db, p.id, true).phoneMayUnhold, true);
+  assert.equal(setProjectHold(db, 'nope', null), null);
+  assert.equal(setPhoneMayUnhold(db, 'nope', true), null);
+  db.close();
+  db = openDb(path);
+  const back = getProject(db, p.id);
+  assert.equal(back.heldAt, '2026-12-18T10:00:00.000Z');
+  assert.equal(back.phoneMayUnhold, true);
+  db.close();
+
+  // A database created before the two columns existed.
+  const oldPath = join(tmpData(), 'old.db');
+  const raw = openSqlite(oldPath);
+  raw.exec(`CREATE TABLE projects (id TEXT PRIMARY KEY, name TEXT NOT NULL, path TEXT NOT NULL UNIQUE,
+    beadsDir TEXT, state TEXT NOT NULL DEFAULT 'pending', config TEXT NOT NULL DEFAULT '{}', bdVersion TEXT,
+    lastPollAt TEXT, lastPollOk INTEGER, lastError TEXT, readyCount INTEGER, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL)`);
+  raw.prepare("INSERT INTO projects (id, name, path, createdAt, updatedAt) VALUES ('p1','r','/old','t','t')").run();
+  raw.close();
+  const migrated = openDb(oldPath);
+  const old = getProject(migrated, 'p1');
+  assert.equal(old.heldAt, null);
+  assert.equal(old.phoneMayUnhold, false);
+});
+
+test('updateProject cannot write heldAt or phoneMayUnhold', () => {
+  const db = freshDb();
+  const p = createProject(db, { name: 'r', path: '/r' });
+  const after = updateProject(db, p.id, { heldAt: '2026-12-18T10:00:00.000Z', phoneMayUnhold: true, name: 'r2' });
+  assert.equal(after.name, 'r2');
+  assert.equal(after.heldAt, null);
+  assert.equal(after.phoneMayUnhold, false);
+  const made = createProject(db, { name: 's', path: '/s', heldAt: 'x', phoneMayUnhold: true });
+  assert.equal(made.heldAt, null);
+  assert.equal(made.phoneMayUnhold, false);
 });

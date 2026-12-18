@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { runHooksDir, installRunHooks } from '../lib/run-profile.js';
 import { EventEmitter } from 'node:events';
 import { tmpData, tmpDir, fakeBd, bdReadyRow } from './helpers.js';
-import { openDb, createProject as createProjectRow, getProject, updateProject, listProjects, getLease, listJobs, acquireLease, getRunUsage, recordRunUsage, avgDeltaForJob, setSetting, getRun, insertRun, updateRun, findJobByBead, BEAD_OUTCOMES } from '../lib/db.js';
+import { openDb, createProject as createProjectRow, getProject, updateProject, setProjectHold, listProjects, getLease, listJobs, acquireLease, getRunUsage, recordRunUsage, avgDeltaForJob, setSetting, getRun, insertRun, updateRun, findJobByBead, BEAD_OUTCOMES } from '../lib/db.js';
 import { createBeads } from '../lib/beads.js';
 import { createBranches } from '../lib/branches.js';
 import { branchFor } from '../lib/worktree.js';
@@ -2138,4 +2138,87 @@ test('readyIdsFor is null before the first poll, then the ids the last poll saw'
   assert.equal(projects.readyIdsFor(project.id), null, 'never polled: no snapshot, not an empty one');
   await projects.pollProject(project.id);
   assert.deepEqual([...projects.readyIdsFor(project.id)].sort(), ['sp-1', 'sp-2']);
+});
+
+// --- per-project hold (frontdesk Task 4) -----------------------------------
+// A hold is the owner's "not this project now" and is separate from the
+// `paused` state: it never touches a running bead and it is lifted without
+// re-activation.
+const readyRows = (...ids) => JSON.stringify(ids.map((id) => bdReadyRow({ id, labels: ['unattended'] })));
+
+test('a held project reads its ready beads but starts none', async () => {
+  const { db, projects, project, runner } = setup({
+    bdHandlers: {
+      ready: { stdout: readyRows('sp-1') },
+      show: ({ args }) => ({ stdout: readyRows(args[1]) }),
+      update: ({ args }) => ({ stdout: readyRows(args[1]) }),
+    },
+  });
+  setProjectHold(db, project.id, '2026-12-18T10:00:00.000Z');
+  const r = await projects.pollProject(project.id);
+  assert.equal(r.ready.length, 1);
+  assert.equal(r.started.length, 0);
+  assert.equal(runner.starts.length, 0);
+  assert.equal(r.projectHeld, true);
+  assert.equal(r.ok, true);
+  assert.match(r.reasons[0], /on hold since/);
+  assert.equal(getLease(db, project.id, 'sp-1'), null, 'a hold must not consume the bead');
+});
+
+test('a hold placed during a poll stops the beads not yet started', async () => {
+  let shows = 0;
+  let ctx;
+  ctx = setup({
+    config: { ...CONFIG, maxConcurrent: 2 },
+    bdHandlers: {
+      ready: { stdout: readyRows('sp-1', 'sp-2') },
+      show: ({ args }) => {
+        if (++shows === 1) setProjectHold(ctx.db, ctx.project.id, new Date().toISOString());
+        return { stdout: readyRows(args[1]) };
+      },
+      update: ({ args }) => ({ stdout: readyRows(args[1]) }),
+    },
+  });
+  const r = await ctx.projects.pollProject(ctx.project.id);
+  assert.equal(ctx.runner.starts.length, 1);
+  assert.match(r.reasons.join(' '), /put on hold/);
+});
+
+test('a hold leaves a running bead running', async () => {
+  const { db, projects, project, runner } = setup({
+    bdHandlers: {
+      ready: { stdout: readyRows('sp-1') },
+      show: ({ args }) => ({ stdout: readyRows(args[1]) }),
+      update: ({ args }) => ({ stdout: readyRows(args[1]) }),
+    },
+  });
+  await projects.pollProject(project.id);
+  assert.equal(runner.starts.length, 1);
+  setProjectHold(db, project.id, new Date().toISOString());
+  await projects.pollProject(project.id);
+  assert.equal(getLease(db, project.id, 'sp-1').state, 'held');
+  assert.equal(getRun(db, runner.starts[0].run.id).status, 'running');
+});
+
+test('lifting the hold lets the next poll start the bead', async () => {
+  const { db, projects, project, runner } = setup({
+    bdHandlers: {
+      ready: { stdout: readyRows('sp-1') },
+      show: ({ args }) => ({ stdout: readyRows(args[1]) }),
+      update: ({ args }) => ({ stdout: readyRows(args[1]) }),
+    },
+  });
+  setProjectHold(db, project.id, new Date().toISOString());
+  await projects.pollProject(project.id);
+  assert.equal(runner.starts.length, 0);
+  setProjectHold(db, project.id, null);
+  await projects.pollProject(project.id);
+  assert.equal(runner.starts.length, 1);
+});
+
+test('explain names the hold', () => {
+  const { db, projects, project } = setup();
+  assert.deepEqual(projects.explain(getProject(db, project.id)), []);
+  setProjectHold(db, project.id, '2026-12-18T10:00:00.000Z');
+  assert.match(projects.explain(getProject(db, project.id)).join(' '), /on hold since 2026-12-18T10:00:00\.000Z/);
 });

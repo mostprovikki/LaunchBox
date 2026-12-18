@@ -764,6 +764,11 @@ export function createApp({
   app.post('/api/jobs/:id/run', (req, res) => {
     const job = getJob(db, req.params.id);
     if (!job) return res.status(404).json({ error: 'not found' });
+    // A bead started by hand must not step around the owner's per-project hold.
+    const beadProject = job.params?._beadId && job.params?._projectId ? getProject(db, job.params._projectId) : null;
+    if (beadProject?.heldAt) {
+      return res.status(409).json({ error: `project is on hold since ${beadProject.heldAt}`, code: 'project-held' });
+    }
     res.status(202).json(runner.start(job, 'manual', 0, { force: !!req.body?.force }));
   });
 
