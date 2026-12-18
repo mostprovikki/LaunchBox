@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { homedir } from 'node:os';
 import { tmpData, tmpDir } from './helpers.js';
 import {
   shq, allowedTools, denyRules, runSettings, runGitConfig, writeRunGitConfig, runHooksDir, installRunHooks, beadRunEnv,
@@ -45,6 +46,15 @@ test('the sandbox can read the run gitconfig and hooks, but not the rest of the 
   assert.ok(fs.denyRead.includes('/data'), 'the token and the db stay unreadable');
   assert.deepEqual(fs.allowRead, ['/data/run-git', '/data/run-hooks']);
   assert.equal(fs.allowWrite.some((p) => p.startsWith('/data')), false, 'run-owned files are read-only to the run');
+});
+
+test("a bead run cannot read the broker's folder", () => {
+  for (const permMode of ['default', 'acceptEdits', 'auto']) {
+    const s = runSettings({ permMode, ...ctx });
+    assert.ok(s.permissions.deny.includes('Read(~/.frontdesk/**)'), `${permMode} denies the Read rule`);
+    assert.ok(s.sandbox.filesystem.denyRead.includes(join(homedir(), '.frontdesk')), `${permMode} sandbox denyRead`);
+    assert.ok(s.sandbox.filesystem.denyRead.includes('/data'), `${permMode} still denies the data dir`);
+  }
 });
 
 test('default mode allows no edits and no git writes', () => {
