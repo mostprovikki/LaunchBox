@@ -16,6 +16,7 @@ import {
   getSetting, setSetting, cleanupAll, listUsageSnapshots,
   listProjects, getProject, getProjectByPath, createProject, updateProject, deleteProject,
   setProjectHold, setPhoneMayUnhold,
+  getTriageSettings, setTriageMode, setTriageSettings, shadowResults, listTriage,
   listLeases, listJobsByProject, avgDeltaForJob, spendRollup, tokensByJob,
 } from './lib/db.js';
 import { validateJob, previewSchedule, scheduleEntries, hasAfterReset } from './lib/validate.js';
@@ -35,9 +36,9 @@ import { localiseGraphHtml } from './lib/beads-graph.js';
 import { createWorktrees } from './lib/worktree.js';
 import { createBranches } from './lib/branches.js';
 import { runHooksDir } from './lib/run-profile.js';
-import { noteVerdict } from './lib/triage-rules.js';
+import { noteVerdict, DEFAULT_CAPS, SHADOW_NEEDED } from './lib/triage-rules.js';
 import { createTriage } from './lib/triage.js';
-import { inboxItems, recordHold, knownBead, latestBeadRun, HOLD_DAYS, triageForTip } from './lib/inbox.js';
+import { inboxItems, recordHold, knownBead, latestBeadRun, HOLD_DAYS, triageForTip, triageView, beadTitles } from './lib/inbox.js';
 import {
   createProjects, parseProjectConfig, rejectedConfig, CONFIG_FILE, isRefTampered,
   DEFAULT_POLL_SEC as BEADS_DEFAULT_POLL_SEC, POLL_FLOOR_SEC as BEADS_POLL_FLOOR_SEC,
@@ -1008,6 +1009,11 @@ export function createApp({
   // Checked here and not only in the dialog: the dialog is a convenience, this is
   // the rule.
   const beadJobIds = (ids) => ids.filter((id) => getJob(db, id)?.params?._beadId);
+  // A merge-triage reviewer job (`_kind: 'triage'`) has the same problem: planned,
+  // it would come back enabled with `_kind` stripped, an ordinary claude job.
+  const isTriageJob = (job) => job?.params?._kind === 'triage';
+  const triageJobIds = (ids) => ids.filter((id) => isTriageJob(getJob(db, id)));
+  const NOT_PLANNABLE_TRIAGE = 'merge-triage reviewer jobs cannot be planned: LaunchBox starts those itself, in a read-only profile, and arming one here would run it as an ordinary job';
   const NOT_PLANNABLE = 'bead-backed jobs cannot be planned: the scheduler runs those from their project (lease, claim and close), and arming one here would bypass all three';
 
   // Burn-down preview. Never writes: the slots come back for the user to confirm.
@@ -1016,6 +1022,7 @@ export function createApp({
     const jobIds = Array.isArray(b.jobIds) ? b.jobIds : [b.jobIds].filter(Boolean);
     const beads = beadJobIds(jobIds);
     if (beads.length) return res.status(400).json({ ok: false, reason: NOT_PLANNABLE });
+    if (triageJobIds(jobIds).length) return res.status(400).json({ ok: false, reason: NOT_PLANNABLE_TRIAGE });
     const result = policy.plan({
       window: b.window,
       targetPct: Number(b.targetPct),
@@ -1031,6 +1038,10 @@ export function createApp({
   // here rather than trusted: a preview left open for an hour is stale, and
   // materialising fire times that have already passed would be silent no-ops.
   app.post('/api/budget/plan/apply', async (req, res) => {
+    // A reviewer job is refused before the prompt, like a refusal the server decides alone.
+    if (Array.isArray(req.body?.slots) && triageJobIds(req.body.slots.map((x) => x?.jobId)).length) {
+      return res.status(400).json({ errors: [NOT_PLANNABLE_TRIAGE] });
+    }
     // Gated because this route force-enables whatever it is given (see the
     // updateJob below) and arms future fire times. The spec gates "enable a
     // disabled job — the same, one click later"; this enables an arbitrary set of
@@ -1068,6 +1079,7 @@ export function createApp({
       // history §4a.7 depends on. Meanwhile the orphan keeps firing the bead's
       // prompt on a schedule with no lease, no claim and no close.
       if (job.params?._beadId) return res.status(400).json({ errors: [NOT_PLANNABLE] });
+      if (isTriageJob(job)) return res.status(400).json({ errors: [NOT_PLANNABLE_TRIAGE] });
       if (!byJob.has(job.id)) byJob.set(job.id, { job, ats: [] });
       byJob.get(job.id).ats.push(at.toISOString());
     }
@@ -1990,6 +2002,118 @@ export function createApp({
     return `scheduler/${name}`;
   };
 
+  // ---- Merge triage: the switch, the rules settings and the vote history
+  // (phase 1: off or shadow). Order in every route: validate the body, then the
+  // refusals the server can decide alone, then approve() (grace: false), then
+  // the write. Globs, reasons and titles are untrusted strings: JSON only.
+  const triageBody = (project) => {
+    const s = getTriageSettings(db, project.id);
+    return {
+      projectId: project.id, mode: s.mode, onSince: s.onSince,
+      shadowResults: shadowResults(db, project.id), shadowNeeded: SHADOW_NEEDED, liveAllowed: false,
+      alwaysReview: s.alwaysReview, maxFiles: s.maxFiles, maxLines: s.maxLines, model: s.model,
+      defaults: { maxFiles: DEFAULT_CAPS.maxFiles, maxLines: DEFAULT_CAPS.maxLines },
+    };
+  };
+  // Turning triage on or changing its rules needs a real approver that is not
+  // degraded. `approve()` returns true when none is wired, so refuse here.
+  const triageApprovalRefusal = (res) => {
+    if (!approval) { res.status(503).json({ error: APPROVAL_ERROR.approval_unavailable, code: 'approval_unavailable' }); return true; }
+    if (approval.available?.().degraded) {
+      res.status(409).json({ error: 'approval is degraded (no Touch ID), so merge triage cannot be turned on or changed', code: 'approval-degraded' });
+      return true;
+    }
+    return false;
+  };
+  const TRIAGE_MODELS = ['default', 'opus', 'sonnet', 'haiku'];
+  const intIn = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
+
+  app.get('/api/v2/projects/:id/triage', (req, res) => {
+    const project = getProject(db, req.params.id);
+    if (!project) return res.status(404).json({ error: 'not found' });
+    res.json(triageBody(project));
+  });
+
+  app.put('/api/v2/projects/:id/triage', async (req, res) => {
+    const project = getProject(db, req.params.id);
+    if (!project) return res.status(404).json({ error: 'not found' });
+    const mode = req.body?.mode;
+    if (!['off', 'shadow', 'live'].includes(mode)) return res.status(400).json({ error: '`mode` must be off or shadow' });
+    if (mode === 'live') {
+      return res.status(409).json({ code: 'live-not-built', error: 'Automatic merging is not built yet. Triage can be off or shadow.' });
+    }
+    if (mode === getTriageSettings(db, project.id).mode) return res.json(triageBody(project));
+    if (mode === 'shadow') {
+      if (triageApprovalRefusal(res)) return;
+      if (!await approve(req, res, {
+        action: 'triage.on',
+        detail: `turn on merge triage (shadow: votes only) for “${project.name}”`,
+        grace: false,
+      })) return;
+    }
+    setTriageMode(db, project.id, mode);
+    res.json(triageBody(project));
+  });
+
+  app.put('/api/v2/projects/:id/triage/settings', async (req, res) => {
+    const project = getProject(db, req.params.id);
+    if (!project) return res.status(404).json({ error: 'not found' });
+    const b = req.body && typeof req.body === 'object' ? req.body : {};
+    const patch = {};
+    if ('alwaysReview' in b) {
+      const g = b.alwaysReview;
+      if (!Array.isArray(g) || g.length > 50 || !g.every((x) => typeof x === 'string' && x.length >= 1 && x.length <= 200 && !/[\0\r\n]/.test(x))) {
+        return res.status(400).json({ error: '`alwaysReview` must be at most 50 globs of 1 to 200 characters, with no NUL or line break' });
+      }
+      patch.alwaysReview = g;
+    }
+    if ('maxFiles' in b) {
+      if (b.maxFiles !== null && !intIn(b.maxFiles, 1, 200)) return res.status(400).json({ error: '`maxFiles` must be an integer from 1 to 200' });
+      patch.maxFiles = b.maxFiles;
+    }
+    if ('maxLines' in b) {
+      if (b.maxLines !== null && !intIn(b.maxLines, 1, 10000)) return res.status(400).json({ error: '`maxLines` must be an integer from 1 to 10000' });
+      patch.maxLines = b.maxLines;
+    }
+    if ('model' in b) {
+      if (b.model !== null && !TRIAGE_MODELS.includes(b.model)) return res.status(400).json({ error: '`model` must be default, opus, sonnet, haiku or null' });
+      patch.model = b.model;
+    }
+    const cur = getTriageSettings(db, project.id);
+    const changed = Object.keys(patch).some((k) => JSON.stringify(patch[k]) !== JSON.stringify(cur[k]));
+    if (!changed) return res.json(triageBody(project));
+    if (triageApprovalRefusal(res)) return;
+    if (!await approve(req, res, {
+      action: 'triage.settings',
+      detail: `change the merge triage rules for “${project.name}”`,
+      grace: false,
+    })) return;
+    setTriageSettings(db, project.id, patch);
+    res.json(triageBody(project));
+  });
+
+  app.get('/api/v2/projects/:id/triage/history', async (req, res) => {
+    const project = getProject(db, req.params.id);
+    if (!project) return res.status(404).json({ error: 'not found' });
+    const n = Number.parseInt(String(req.query.limit ?? ''), 10);
+    const limit = Number.isFinite(n) ? Math.min(100, Math.max(1, n)) : 20;
+    const titleOf = beadTitles(db, new Map([[project.id, project.name]]));
+    const rows = [];
+    for (const r of listTriage(db, { projectId: project.id, limit })) {
+      let ownerAction = 'waiting';
+      if (r.outcome === 'auto-merged') ownerAction = 'auto-merged';
+      else if (branches) {
+        if (await branches.isAncestor(project.path, r.tipSha).catch(() => false)) ownerAction = 'merged';
+        else if (!await branches.tipOf(project.path, r.branch).then(() => true, () => false)) ownerAction = 'discarded';
+      }
+      rows.push({
+        ...triageView(r), branch: r.branch, beadId: r.beadId, title: titleOf(project.id, r.beadId),
+        tipSha: r.tipSha, mode: r.mode, createdAt: r.createdAt, ownerAction,
+      });
+    }
+    res.json({ rows });
+  });
+
   app.get('/api/v2/projects/:id/branches', async (req, res) => {
     if (!needProjects(res) || !needBranches(res)) return;
     const project = getProject(db, req.params.id);
@@ -2255,8 +2379,9 @@ export function createApp({
         name: job.name,
         type: job.type,
         enabled: job.enabled,
-        plannable: !beadId,
-        notPlannable: beadId ? { code: 'bead_backed', beadId, message: NOT_PLANNABLE } : null,
+        plannable: !beadId && !isTriageJob(job),
+        notPlannable: beadId ? { code: 'bead_backed', beadId, message: NOT_PLANNABLE }
+          : isTriageJob(job) ? { code: 'triage_run', message: NOT_PLANNABLE_TRIAGE } : null,
         costPct: Number((learned ? measured : ASSUMED_COST_PCT).toFixed(3)),
         samples,
         source: learned ? 'learned' : 'assumed',

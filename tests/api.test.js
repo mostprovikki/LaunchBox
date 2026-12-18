@@ -832,6 +832,33 @@ test('burn-down: a bead-backed job row cannot be planned or armed', async (t) =>
     'the valid half of a rejected plan must not be armed');
 });
 
+// A merge-triage reviewer job (`_kind: 'triage'`) is started by LaunchBox in a
+// read-only profile. Planned, it would come back enabled with `_kind` stripped.
+test('a merge-triage reviewer job cannot be planned', async (t) => {
+  const { server, base, db } = await bootWithUsage({ fiveHour: 10, resetsIn: 4 * 3600e3 });
+  t.after(() => server.close());
+  const rv = createJob(db, {
+    name: 'alpha: review bd-9', type: 'claude', enabled: false, cwd: tmpdir(),
+    params: { prompt: 'review', permMode: 'plan', _kind: 'triage', _projectId: 'p1', _beadId: null },
+    schedule: { type: 'once', at: new Date().toISOString() },
+  });
+  const re = /merge-triage reviewer jobs cannot be planned/;
+  let r = await req(base(), 'POST', '/api/budget/plan', { window: 'five_hour', targetPct: 10, jobIds: [rv.id] });
+  assert.equal(r.status, 400);
+  assert.match(r.body.reason, re);
+  const at = new Date(Date.now() + 3600e3).toISOString();
+  r = await req(base(), 'POST', '/api/budget/plan/apply', { slots: [{ jobId: rv.id, at }] });
+  assert.equal(r.status, 400);
+  assert.match(r.body.errors[0], re);
+  const after = getJob(db, rv.id);
+  assert.equal(after.params._kind, 'triage');
+  assert.equal(after.enabled, false);
+  r = await req(base(), 'GET', '/api/v2/plan-candidates');
+  const c = r.body.jobs.find((j) => j.id === rv.id);
+  assert.equal(c.plannable, false);
+  assert.equal(c.notPlannable.code, 'triage_run');
+});
+
 // --- bursts (M4) ----------------------------------------------------------
 
 test('bursts: preview writes nothing, confirm starts one, cancel ends it', async (t) => {
