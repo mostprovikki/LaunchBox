@@ -35,6 +35,9 @@ Jobs of other modes:
   Projects list row and the Project page. Activation stays on the Project page.
   See which cron job eats headroom, to retune it: token totals (last 7 days) as meta text on
   each Jobs row (added 2026-10-03, bead 5v2.3).
+- Planning also holds a project for now (often from the phone, through frontdesk) without
+  re-activation, and lifts the hold at the Mac: *Hold* in the Project page's ⋯ menu; while held,
+  a strip "On hold since … · Lift hold" (added 2026-12-18, bead 6b7.6).
 - Planning also tunes budgets from usage history: Settings → *Usage monitor* (history strip +
   Refresh now), the nav tier of §4.
 
@@ -100,12 +103,15 @@ Optional keys on Inbox: ↑↓ move selection, Enter = primary action, L = log, 
   selected item**, never per row at rest. Primary action moves with state: branch → *Review*;
   handed back → *Log*, with *Hold* secondary.
 - **Projects (Browser):** one action at rest per row: *Burst*. Everything else is on the
-  Project page.
+  Project page. A held project stays in its group; its meta line reads "on hold since 2 h ago"
+  (no chip, no action).
 - **Project (Workbench):** *Burst* primary; activate/pause as the one state control; *Poll now*,
   *Dependency graph* and *Remove project…* in a ⋯ menu. Poll now and the graph also have
   in-place shortcuts where they act: "polled 25 min ago · ↻ Poll now" (relative time) at the
   foot of the Ready card, "graph →" in the Up next header. A "N waiting to merge → Review in
-  Inbox" strip appears only when N > 0. Three facts: **Ready** (wider, larger number), Running
+  Inbox" strip appears only when N > 0. An "On hold since … · Lift hold" strip appears only
+  while the project is held (adding "the phone may lift it" when that switch is on); *Hold* and
+  the check item *Phone may lift a hold* sit in the ⋯ menu. Three facts: **Ready** (wider, larger number), Running
   here, Permission mode. Then **Up next** (ready beads: priority badge, short id, title, type on
   line 2; right: "unblocks N" when N > 0, "filed … ago"), **Recent runs** (status dot, short id,
   bead title; line 2 starts with the status word; right: time, *Log →*, whole row opens the log),
@@ -196,3 +202,4 @@ Mockups (Option 2 chosen in each): `docs/design/mockups/inbox-flavours.html`, `p
 | 2026-10-03 | Appbar wraps to two rows below its natural width (~1300px): brand + nav, then usage chips, running, keep-awake, pause, theme. Nothing hidden or demoted | owner, via ASCII preview on bead 5v2.4 (over collapse-to-menu and tightest-chip-only) | appbar overflowed at 1024 and 760; collapsing pause into a menu would move it to two clicks (§4) |
 | 2026-10-03 | Usage history + Refresh now live in Settings → Usage monitor, not a nav page | owner, design-gate on bead 5v2.2 | §4 puts usage history in the nav tier; no new nav link while the appbar is tight. Overview stays history-free (§7) |
 | 2026-10-03 | New planning job: which cron job eats headroom → per-job tokens (last 7 days) on Jobs rows | owner, design-gate on bead 5v2.3 | no ranked job covered it; Jobs is where a job is retuned or disabled, and comparing needs the list |
+| 2026-12-18 | New planning job: hold a project for now, lift it at the Mac. Project page: ⋯ *Hold*, ⋯ check item *Phone may lift a hold*, and a strip "On hold since … · Lift hold" only while held. Projects row: "on hold since …" in the meta line | owner, design-gate on bead 6b7.6 (D1, Q2–Q4 all (a)) | gate: `job:` none ranked → new planning job (owner); `surface:` Project / Workbench, Projects / Browser; `reach:` Hold two clicks (⋯), Lift hold one click in the strip; `screen:` net 0 at rest when not held, +1 strip and +1 meta phrase when held; `rule:` leans on §5 (one state control; rare actions in ⋯; strips only when they have something to say). The phone (frontdesk) holds and, with the switch on, lifts; with it off, lifting needs the Mac and Touch ID |
