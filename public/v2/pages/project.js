@@ -31,6 +31,7 @@ import {
 } from './projects-logic.js';
 import { openBurstDialog } from './plan-dialogs.js';
 import { openLogDrawer } from './runs-log.js';
+import { modeLabel } from './triage-logic.js';
 
 const POLL_MS = 8000;
 
@@ -41,6 +42,8 @@ const SVG_BEAD = '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="curren
 const state = {
   id: null, project: null, ready: null, jobs: [], runs: [], burst: null, meta: null, failed: false,
   pauseMode: 'off', waiting: null, waitingAt: 0,
+  // Merge triage: `triage` is the server's last answer (null = not read), never a guess.
+  triage: null, triageError: false, triageOpen: false, triageDirty: false,
 };
 // True only while this page owns #v2-page. See render()'s guard.
 let mounted = false;
@@ -96,6 +99,14 @@ async function loadAndRender({ forceWaiting = false } = {}) {
     // says so up front (projectBurst). Unknown mode leaves the last one.
     state.pauseMode = pauseRes?.mode ?? state.pauseMode;
   } catch { /* the runs list degrades to its own empty state */ }
+  try {
+    state.triage = await api('GET', `/api/v2/projects/${encodeURIComponent(state.id)}/triage`);
+    state.triageError = false;
+  } catch {
+    // Say "could not read", never keep showing a mode the server no longer vouches for.
+    state.triage = null;
+    state.triageError = true;
+  }
   if (forceWaiting || !state.waitingAt || Date.now() - state.waitingAt > WAITING_MS) {
     try {
       const out = await api('GET', `/api/v2/projects/${encodeURIComponent(state.id)}/branches`);
@@ -113,7 +124,9 @@ async function loadAndRender({ forceWaiting = false } = {}) {
 // under the reader every 8s. The poll's paint waits until the menu closes.
 let deferredPaint = false;
 function paint() {
-  if (menu.open) { deferredPaint = true; return; }
+  // The same wait protects the triage form: a rebuild every 8 s would wipe
+  // half-typed globs. The next tick paints once it is saved or left untouched.
+  if (menu.open || state.triageDirty) { deferredPaint = true; return; }
   deferredPaint = false;
   render();
 }
@@ -558,6 +571,118 @@ function configCard(p) {
   ]));
 }
 
+// ---------------- merge triage (phase 1: shadow) ----------------
+
+const TRIAGE_MODES = [['off', 'Off'], ['shadow', 'Shadow (votes only)']];
+const TRIAGE_MODELS = [['', 'default'], ['opus', 'opus'], ['sonnet', 'sonnet'], ['haiku', 'haiku']];
+
+// The summary and the pressed button come from the server's answer, never from
+// the click. Updated in place so a half-typed rules form below is not rebuilt.
+function syncTriageMode(t) {
+  const root = document.querySelector('[data-triage]');
+  if (!root) return;
+  root.querySelector('summary').textContent = `Merge triage · ${modeLabel(t.mode)}`;
+  for (const b of root.querySelectorAll('.triage-mode button')) {
+    const on = b.dataset.mode === t.mode;
+    b.setAttribute('aria-pressed', String(on));
+    b.className = on ? 'btn' : 'btn btn--ghost';
+  }
+}
+
+async function setTriageMode(mode) {
+  try {
+    const out = await api('PUT', `/api/v2/projects/${encodeURIComponent(state.id)}/triage`, { mode });
+    if (out?.mode) { state.triage = out; syncTriageMode(out); }
+  } catch (err) {
+    const msg = failureToast(err);
+    if (msg) toast(msg, 'err');
+  }
+}
+
+// Only what changed goes out; null resets a cap or the model to its default.
+function triageChanges(form, t) {
+  const out = {};
+  const globs = form.elements.alwaysReview.value.split('\n').map((l) => l.trim()).filter(Boolean);
+  if (JSON.stringify(globs) !== JSON.stringify(t.alwaysReview ?? [])) out.alwaysReview = globs;
+  for (const k of ['maxFiles', 'maxLines']) {
+    const raw = form.elements[k].value.trim();
+    const next = raw === '' ? null : Number(raw);
+    if (next !== (t[k] ?? null)) out[k] = next;
+  }
+  const model = form.elements.model.value || null;
+  if (model !== (t.model ?? null)) out.model = model;
+  return out;
+}
+
+async function saveTriage(form) {
+  const body = triageChanges(form, state.triage);
+  if (!Object.keys(body).length) { toast('Nothing changed', 'ok'); return; }
+  try {
+    const out = await api('PUT', `/api/v2/projects/${encodeURIComponent(state.id)}/triage/settings`, body);
+    if (out?.mode) state.triage = out;
+    state.triageDirty = false;
+    toast('Merge triage rules saved', 'ok');
+  } catch (err) {
+    const msg = failureToast(err);
+    if (msg) toast(msg, 'err');
+    return;
+  }
+  paint();
+}
+
+function triageForm(t) {
+  const field = (label, control) => el('label', { class: 't-meta', style: 'display:block;margin:10px 0 0;' }, [label, el('div', {}, control)]);
+  const num = (name) => el('input', {
+    type: 'number', name, min: '1', class: 'field', value: t[name] ?? '', placeholder: String(t.defaults?.[name] ?? ''),
+  });
+  const form = el('form', {}, [
+    field('Always review', el('textarea', { name: 'alwaysReview', rows: '3', class: 'field field--mono', style: 'width:100%;', placeholder: 'one glob per line, e.g. db/**' }, (t.alwaysReview ?? []).join('\n'))),
+    // Three equal columns that wrap to one on a narrow screen.
+    el('div', { style: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:14px;' }, [
+      field('Max files', num('maxFiles')),
+      field('Max lines', num('maxLines')),
+      field('Reviewer model', el('select', { name: 'model' },
+        TRIAGE_MODELS.map(([v, l]) => el('option', { value: v, selected: (t.model ?? '') === v }, l)))),
+    ]),
+    el('div', { style: 'margin-top:12px;' }, el('button', { type: 'submit', class: 'btn', 'data-mutating': true }, 'Save')),
+  ]);
+  // textarea content via el() children is a text node; set .value so the form
+  // reports it as the field's value in every engine.
+  form.elements.alwaysReview.value = (t.alwaysReview ?? []).join('\n');
+  form.addEventListener('input', () => { state.triageDirty = true; });
+  form.addEventListener('submit', (e) => { e.preventDefault(); saveTriage(form); });
+  return form;
+}
+
+// Collapsed by default, like Declared config: switched when planning, not at rest.
+function triageCard() {
+  const t = state.triage;
+  const summary = el('summary', { class: 't-meta', style: 'cursor:pointer;padding:12px 16px;' },
+    t ? `Merge triage · ${modeLabel(t.mode)}` : 'Merge triage');
+  const details = el('details', state.triageOpen ? { open: true } : {}, [summary]);
+  details.addEventListener('toggle', () => { state.triageOpen = details.open; });
+  if (!t) {
+    details.append(el('p', { class: 't-meta', style: 'padding:0 16px 14px;margin:0;' },
+      'Could not read the merge triage status. Nothing was changed. It is tried again on the next refresh.'));
+    return el('section', { class: 'card', 'data-triage': true, style: 'margin-top: 16px;' }, details);
+  }
+  const modes = el('div', { class: 'triage-mode', style: 'display:flex;gap:8px;' }, TRIAGE_MODES.map(([mode, label]) => {
+    const b = el('button', {
+      type: 'button', 'data-mode': mode, 'data-mutating': true,
+      class: t.mode === mode ? 'btn' : 'btn btn--ghost', 'aria-pressed': String(t.mode === mode),
+    }, label);
+    b.addEventListener('click', () => setTriageMode(mode));
+    return b;
+  }));
+  details.append(el('div', { style: 'padding: 0 16px 14px;' }, [
+    modes,
+    el('p', { class: 't-meta', style: 'margin:10px 0 0;' },
+      `${t.shadowResults} of ${t.shadowNeeded} shadow votes so far. Votes are recorded; nothing merges.`),
+    triageForm(t),
+  ]));
+  return el('section', { class: 'card', 'data-triage': true, style: 'margin-top: 16px;' }, details);
+}
+
 // ---------------- top-level render ----------------
 
 function missingCard(msg) {
@@ -627,6 +752,7 @@ function render() {
   page.appendChild(upNextCard(p));
   page.appendChild(runsCard(p));
   page.appendChild(configCard(p));
+  page.appendChild(triageCard());
 }
 
 function ensureRouteWatcher() {
@@ -649,7 +775,7 @@ export default function project(params) {
   if (switching) {
     // A different project: drop the previous one's data rather than showing it
     // under the new name for one tick.
-    Object.assign(state, { id, project: null, ready: null, jobs: [], runs: [], meta: null, failed: false, waiting: null, waitingAt: 0 });
+    Object.assign(state, { triage: null, triageError: false, triageOpen: false, triageDirty: false, id, project: null, ready: null, jobs: [], runs: [], meta: null, failed: false, waiting: null, waitingAt: 0 });
     if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
   }
 

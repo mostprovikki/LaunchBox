@@ -17,6 +17,7 @@ const TRIGGER_LABEL = {
   retry: 'retry',
   beads: 'project poll',
   burst: 'burst attempt',
+  triage: 'merge triage',
 };
 export function triggerLabel(trigger) {
   return TRIGGER_LABEL[trigger] ?? trigger ?? 'trigger unknown';

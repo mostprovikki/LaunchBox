@@ -31,6 +31,8 @@
 // with el() from ../ui.js, whose children go through createTextNode.
 import { api, failureToast } from '../api.js';
 import { $, el, clear, pageHead, toast } from '../ui.js';
+import { triageLine, reasonLines, agreement, agreementLabel } from './triage-logic.js';
+import { shortBeadId } from './inbox-logic.js';
 
 // Written out in full rather than composed from `branchesPath(id)` — the
 // (since retired) parity gate read each UI's surface out of its source by
@@ -42,6 +44,7 @@ const mergePath = (id, name) => `/api/v2/projects/${encodeURIComponent(id)}/bran
 const branchPath = (id, name) => `/api/v2/projects/${encodeURIComponent(id)}/branches/${encodeURIComponent(name)}`;
 // The prefix is the server's to add, and only the server's — see the
 // containment note above the routes in server.js.
+const historyPath = (id) => `/api/v2/projects/${encodeURIComponent(id)}/triage/history?limit=20`;
 const shortName = (branch) => branch.replace(/^scheduler\//, '');
 
 // claude-scheduler-7j2's rule: a link that arrives without what it needs
@@ -84,6 +87,32 @@ export default async function review(params) {
 
   const host = el('div', { class: 'list', id: 'review-list' });
   page.appendChild(host);
+  // Below the list; filled only when the project has shadow-vote history.
+  const votesHost = el('div', { id: 'review-votes' });
+  page.appendChild(votesHost);
+
+  // A read that fails shows nothing here: the branch list must not depend on it.
+  async function loadVotes() {
+    clear(votesHost);
+    let rows;
+    try {
+      rows = (await api('GET', historyPath(id)))?.rows ?? [];
+    } catch { return; }
+    if (!rows.length) return;
+    votesHost.appendChild(el('section', { class: 'card', 'data-shadow-votes': true }, el('details', {}, [
+      el('summary', { class: 't-meta', style: 'cursor:pointer;padding:12px 16px;' }, `Shadow votes (${rows.length})`),
+      el('div', { style: 'padding: 0 16px 14px; overflow-x:auto;' }, el('table', { class: 'dtable' }, [
+        el('thead', {}, el('tr', {}, ['Bead', 'Title', 'Vote', 'You did', 'Agree?'].map((h) => el('th', { class: 't-meta' }, h)))),
+        el('tbody', {}, rows.map((v) => el('tr', {}, [
+          el('td', { class: 'mono' }, shortBeadId(v.beadId) || '—'),
+          el('td', {}, v.title ?? ''),
+          el('td', {}, v.vote ?? '—'),
+          el('td', {}, v.ownerAction ?? '—'),
+          el('td', {}, agreementLabel(agreement(v.vote, v.ownerAction))),
+        ]))),
+      ])),
+    ])));
+  }
 
   function why(r) {
     if (r.snapshotTip) return 'The tip is an unreviewed snapshot (wip) of work a run left behind — inspect it before merging';
@@ -94,6 +123,22 @@ export default async function review(params) {
     }
     if (r.behind > 0) return `${r.behind} commit(s) behind main, so this is not a fast-forward — rebase it first`;
     return 'Fast-forward main to this branch';
+  }
+
+  // Merge triage (shadow): the outcome and first reason at rest, everything
+  // else behind "Why". Reasons come from a model reading branch text: el() only.
+  function triageBlock(t) {
+    if (!t) return null;
+    const detail = reasonLines(t);
+    return el('div', {}, [
+      el('div', { class: 't-meta' }, triageLine(t)),
+      detail.length
+        ? el('details', {}, [
+          el('summary', { class: 't-meta', style: 'cursor:pointer;' }, 'Triage reasons'),
+          ...detail.map((d) => el('div', { class: 't-meta' }, d)),
+        ])
+        : null,
+    ]);
   }
 
   function row(r) {
@@ -134,12 +179,13 @@ export default async function review(params) {
           ? `unreviewed leftovers: ${r.tipSubject}`
           : (r.note?.first ?? r.tipSubject)),
         mergeable ? null : el('div', { class: 't-meta' }, reason),
+        triageBlock(r.triage),
       ]),
       el('div', { class: 'reviewrow__actions' }, [merge, discard]),
     ]);
   }
 
-  async function load() {
+  async function loadBranches() {
     clear(host);
     let rows;
     try {
@@ -159,6 +205,11 @@ export default async function review(params) {
       return;
     }
     for (const r of rows) host.appendChild(row(r));
+  }
+
+  async function load() {
+    await loadBranches();
+    await loadVotes();
   }
 
   async function act(method, path, body, okText) {

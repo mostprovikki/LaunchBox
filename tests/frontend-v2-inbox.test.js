@@ -370,3 +370,53 @@ test('w47 page: the row shows merge then a hovered "handed back" tag; the detail
   const quotes = [...detail().querySelectorAll('.ibx-reason')].map((q) => q.textContent);
   assert.ok(quotes.includes('“gates red on main: nue5”'), quotes.join(' | '));
 });
+
+// ------------------------------------------------------- merge triage (phase 1)
+
+const TRI = { state: 'done', outcome: 'shadow', vote: 'full', voteSource: 'reviewer', reasons: ['touches the migration folder'], failedRules: [{ n: 3, reason: 'a file matches db/**' }], waitsForOk: false };
+
+test('a selected waiting branch shows its triage line in the detail', async () => {
+  mountDom({ inbox: { ...INBOX, waiting: [{ ...WAITING, triage: TRI }] } });
+  const inbox = await loadPage();
+  await inbox(new URLSearchParams());
+  const line = detail().querySelector('.ibx-triage');
+  assert.equal(line.textContent, 'Shadow: would have sent it to review — touches the migration folder');
+  assert.match(detail().textContent, /Rule 3: a file matches db\/\*\*/);
+});
+
+test('a waiting row whose vote is quick reads Waits for your OK', async () => {
+  const { triageLineFor } = await logic();
+  const quick = { state: 'done', outcome: 'waiting', vote: 'quick', reasons: ['needs a human ok'], failedRules: [], waitsForOk: true };
+  assert.equal(triageLineFor({ ...WAITING, triage: quick }), 'Waits for your OK — needs a human ok');
+  assert.equal(triageLineFor(WAITING), null);
+  mountDom({ inbox: { ...INBOX, waiting: [{ ...WAITING, triage: quick }] } });
+  const inbox = await loadPage();
+  await inbox(new URLSearchParams());
+  assert.match(detail().querySelector('.ibx-triage').textContent, /^Waits for your OK/);
+});
+
+test('merged rows from the API change neither the count nor the badge', async () => {
+  const merged = [{ projectId: 'p1', projectName: 'alpha', beadId: 'alpha-1', title: null, branch: 'scheduler/alpha--alpha-1', mergedAt: '2026-12-18T17:24:04.058Z', reasons: ['small and green'], undo: 'git revert --no-edit aaa..bbb' }];
+  mountDom({ inbox: { ...INBOX, merged } });
+  const chrome = await import(`../public/v2/chrome.js?badge=${++seq}`);
+  chrome.mountChrome();
+  await tick(60);
+  const inbox = await loadPage();
+  await inbox(new URLSearchParams());
+  assert.equal(options().length, 3);
+  assert.doesNotMatch(document.querySelector('#v2-page').textContent, /Merged automatically|git revert/);
+  assert.equal(document.querySelector('#v2-nav a[data-route=inbox] .tab__n').textContent, '3');
+});
+
+test('no triage text reaches innerHTML on these pages', async () => {
+  const evil = '<img src=x onerror=alert(1)>';
+  const t = { ...TRI, reasons: [evil], failedRules: [{ n: 2, reason: evil }] };
+  mountDom({ inbox: { ...INBOX, waiting: [{ ...WAITING, triage: t }] } });
+  const inbox = await loadPage();
+  await inbox(new URLSearchParams());
+  assert.equal(detail().querySelector('img'), null);
+  assert.ok(detail().textContent.includes(evil), 'the text is there verbatim');
+  for (const f of ['pages/review.js', 'pages/inbox.js', 'pages/triage-logic.js', 'pages/inbox-logic.js']) {
+    assert.ok(!/innerHTML|insertAdjacentHTML|outerHTML/.test(readV2(f)), `${f} parses markup`);
+  }
+});

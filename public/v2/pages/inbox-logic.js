@@ -9,6 +9,7 @@
 // for a bead the scheduler never minted a job for, and only then does a
 // waiting item fall back to its tip commit and a handed-back one to its short id.
 import { statusMeta } from '../state-vocab.js';
+import { triageLine, reasonLines } from './triage-logic.js';
 
 const pad2 = (n) => String(n).padStart(2, '0');
 const commits = (n) => `${n} commit${n === 1 ? '' : 's'}`;
@@ -66,6 +67,18 @@ function handBackTag(hb) {
   };
 }
 
+/**
+ * The triage line for a waiting row, or null when it was not triaged. A row
+ * that waits for the owner's OK says so whatever the vote was; everything else
+ * is triage-logic's wording. Text only: the reasons come from a model.
+ */
+export function triageLineFor(row) {
+  const t = row?.triage;
+  if (!t) return null;
+  if (t.waitsForOk) return t.reasons?.[0] ? `Waits for your OK — ${t.reasons[0]}` : 'Waits for your OK';
+  return triageLine(t);
+}
+
 /** One API row → the item the page renders. `from` is 'waiting' | 'handedBack'. */
 export function toItem(row, from, waitingRows = []) {
   const kind = from === 'waiting' ? 'waiting' : (row.kind === 'stranded' ? 'stranded' : 'handed-back');
@@ -105,6 +118,9 @@ export function toItem(row, from, waitingRows = []) {
     ],
     why: whyFor(kind, row),
     reason,
+    triage: kind === 'waiting' && row.triage
+      ? { line: triageLineFor(row), lines: reasonLines(row.triage) }
+      : null,
   };
 }
 

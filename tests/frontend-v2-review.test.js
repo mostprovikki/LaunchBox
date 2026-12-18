@@ -65,7 +65,17 @@ function mountDom({ rows = [PASSED, SNAPSHOT], status = 200, answers = null } = 
   global.history = dom.window.history;
   global.localStorage.setItem('cs.token', STORED_TOKEN);
   const calls = [];
+  const historyCalls = [];
   global.fetch = async (path, init) => {
+    // The shadow-vote history read rides along on every load. It is kept out of
+    // `calls` so the branch actions below keep their call numbers.
+    if (path.includes('/triage/history')) {
+      historyCalls.push(path);
+      const h = answers?.(0, path, init);
+      return new Response(JSON.stringify(h ? h.body : { rows: [] }), {
+        status: h?.status ?? 200, headers: { 'Content-Type': 'application/json' },
+      });
+    }
     calls.push({ path, method: init?.method ?? 'GET', body: init?.body ? JSON.parse(init.body) : null });
     const scripted = answers?.(calls.length, path, init);
     if (scripted) return new Response(JSON.stringify(scripted.body), {
@@ -75,7 +85,7 @@ function mountDom({ rows = [PASSED, SNAPSHOT], status = 200, answers = null } = 
       status, headers: { 'Content-Type': 'application/json' },
     });
   };
-  return { dom, calls };
+  return { dom, calls, historyCalls };
 }
 
 const load = async (tag) => (await import(`../public/v2/pages/review.js?case=${tag}${Date.now()}`)).default;
@@ -83,11 +93,12 @@ const rowFor = (branch) => document.querySelector(`.reviewrow[data-branch="${bra
 const mergeBtn = (branch) => [...rowFor(branch).querySelectorAll('button')].find((b) => /Merge/.test(b.textContent));
 
 test('jsdom: #review lists branches, flags snapshot tips and refuses to offer an unreviewed merge', async () => {
-  const { calls } = mountDom();
+  const { calls, historyCalls } = mountDom();
   const review = await load('list');
   await review(new URLSearchParams('id=p1'));
 
   assert.deepEqual(calls.map((c) => [c.method, c.path]), [['GET', '/api/v2/projects/p1/branches']]);
+  assert.deepEqual(historyCalls, ['/api/v2/projects/p1/triage/history?limit=20'], 'the votes are read once, capped at 20');
   assert.equal(document.querySelectorAll('.reviewrow').length, 2);
 
   // The row that passed its gates: mergeable, and swept by the degraded-state
@@ -241,4 +252,95 @@ test('jsdom: a project id is encoded into every path, never concatenated raw', a
   const review = await load('enc');
   await review(new URLSearchParams([['id', 'a b/c']]));
   assert.equal(calls[0].path, '/api/v2/projects/a%20b%2Fc/branches');
+});
+
+// ------------------------------------------------------- merge triage (phase 1)
+
+const TRIAGE = {
+  state: 'done', outcome: 'shadow', vote: 'full', voteSource: 'reviewer',
+  reasons: ['touches the migration folder', 'large diff'],
+  failedRules: [{ n: 3, reason: 'a file matches db/**' }, { n: 5 }], waitsForOk: false,
+};
+const answerWith = (history, branches = [{ ...PASSED, triage: TRIAGE }]) => (n, path) => {
+  if (path.includes('/triage/history')) return { body: history };
+  return { body: { branches } };
+};
+const HIST = (over) => ({
+  state: 'done', outcome: 'shadow', vote: 'auto', voteSource: 'reviewer', reasons: [], failedRules: [],
+  waitsForOk: false, branch: 'scheduler/repo--sp-1', beadId: 'repo-sp1', title: 'Teach the runner', tipSha: 'abc1234',
+  mode: 'shadow', createdAt: '2026-12-18T10:00:00Z', ownerAction: 'merged', ...over,
+});
+
+test('the review row shows the outcome, the reasons and the failed rules', async () => {
+  mountDom({ answers: answerWith({ rows: [] }) });
+  const review = await load('tri-row');
+  await review(new URLSearchParams('id=p1'));
+  const r = rowFor('scheduler/repo--sp-1');
+  const line = [...r.querySelectorAll('.t-meta')].find((n) => /^Shadow:/.test(n.textContent));
+  assert.equal(line.textContent, 'Shadow: would have sent it to review — touches the migration folder');
+  const why = r.querySelector('details');
+  assert.equal(why.querySelector('summary').textContent, 'Triage reasons');
+  const text = why.textContent;
+  assert.match(text, /touches the migration folder/);
+  assert.match(text, /large diff/);
+  assert.match(text, /Rule 3: a file matches db\/\*\*/);
+  assert.match(text, /Rule 5 failed/);
+  // The one-line meta stays where it was; no new action on the row.
+  assert.deepEqual([...r.querySelectorAll('button')].map((b) => b.textContent), ['Merge', 'Discard']);
+});
+
+test('a branch with no triage shows no triage line', async () => {
+  mountDom();
+  const review = await load('tri-none');
+  await review(new URLSearchParams('id=p1'));
+  assert.equal(rowFor('scheduler/repo--sp-1').querySelector('details'), null);
+  assert.doesNotMatch(rowFor('scheduler/repo--sp-1').textContent, /Shadow:|Waits for your OK|Triage/);
+});
+
+test('the shadow table shows each vote beside what the owner did, and whether they agree', async () => {
+  const rows = [
+    HIST({}),
+    HIST({ beadId: 'repo-sp2', title: 'Rewrite admission', vote: 'quick', ownerAction: 'discarded' }),
+    HIST({ beadId: 'repo-sp3', title: 'Tidy logs', vote: 'full', ownerAction: 'waiting' }),
+  ];
+  mountDom({ answers: answerWith({ rows }, []) });
+  const review = await load('tri-table');
+  await review(new URLSearchParams('id=p1'));
+  const sec = document.querySelector('[data-shadow-votes]');
+  assert.equal(sec.querySelector('summary').textContent, 'Shadow votes (3)');
+  assert.equal(sec.querySelector('details').open, false, 'collapsed at rest');
+  const trs = [...sec.querySelectorAll('tbody tr')].map((tr) => [...tr.children].map((c) => c.textContent));
+  assert.deepEqual(trs, [
+    ['sp1', 'Teach the runner', 'auto', 'merged', 'agrees'],
+    ['sp2', 'Rewrite admission', 'quick', 'discarded', 'differs'],
+    ['sp3', 'Tidy logs', 'full', 'waiting', '—'],
+  ]);
+});
+
+test('the shadow table is absent when there is no history', async () => {
+  mountDom({ answers: answerWith({ rows: [] }) });
+  const review = await load('tri-empty');
+  await review(new URLSearchParams('id=p1'));
+  assert.equal(document.querySelector('[data-shadow-votes]'), null);
+  assert.doesNotMatch(document.querySelector('#v2-page').textContent, /Shadow votes/);
+});
+
+test('a failed history read leaves the branch list intact', async () => {
+  mountDom({ answers: (n, path) => (path.includes('/triage/history') ? { status: 500, body: { error: 'boom' } } : null) });
+  const review = await load('tri-fail');
+  await review(new URLSearchParams('id=p1'));
+  assert.equal(document.querySelectorAll('.reviewrow').length, 2);
+  assert.equal(document.querySelector('[data-shadow-votes]'), null);
+});
+
+test('no triage text reaches innerHTML on the review row', async () => {
+  const evil = '<img src=x onerror=alert(1)>';
+  const t = { ...TRIAGE, reasons: [evil], failedRules: [{ n: 2, reason: evil }] };
+  mountDom({ answers: answerWith({ rows: [HIST({ title: evil })] }, [{ ...PASSED, title: evil, triage: t }]) });
+  const review = await load('tri-xss');
+  await review(new URLSearchParams('id=p1'));
+  const page = document.querySelector('#v2-page');
+  assert.equal(page.querySelector('img'), null);
+  assert.ok(rowFor('scheduler/repo--sp-1').textContent.includes(evil), 'the reason is there verbatim');
+  assert.ok(document.querySelector('[data-shadow-votes]').textContent.includes(evil), 'so is the vote title');
 });

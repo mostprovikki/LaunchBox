@@ -106,6 +106,16 @@ export default async function inbox() {
           : el('p', { class: 't-meta ibx-reason' }, 'No closing message was recorded for this run.'),
         // w47: the hand-back's own closing words, for a waiting branch that has one.
         item.handBackReason ? el('p', { class: 'snippet ibx-reason' }, `“${item.handBackReason}”`) : null,
+        // Merge triage (shadow): what LaunchBox would have done, and why. Text only.
+        item.triage ? el('div', { class: 'ibx-triage-block', style: 'margin: 12px 0;' }, [
+          el('p', { class: 't-meta ibx-triage', style: 'margin:0;' }, item.triage.line),
+          item.triage.lines.length
+            ? el('details', {}, [
+              el('summary', { class: 't-meta', style: 'cursor:pointer;' }, 'Triage reasons'),
+              ...item.triage.lines.map((t) => el('div', { class: 't-meta' }, t)),
+            ])
+            : null,
+        ]) : null,
         el('div', { class: 'actionbar' }, acts),
         el('div', { class: 'ibx-keys t-meta' },
           canHold(item) ? 'Keys: ↑↓ move · Enter log · L log · H hold' : 'Keys: ↑↓ move · Enter review'),

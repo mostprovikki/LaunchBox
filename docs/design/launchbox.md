@@ -38,6 +38,7 @@ Jobs of other modes:
 - Planning also holds a project for now (often from the phone, through frontdesk) without
   re-activation, and lifts the hold at the Mac: *Hold* in the Project page's ⋯ menu; while held,
   a strip "On hold since … · Lift hold" (added 2026-12-18, bead 6b7.6).
+- Planning also turns on merge triage for a project (shadow: votes are recorded, nothing merges) and judges its votes against what the owner did: Project → collapsed *Merge triage*; Review → collapsed *Shadow votes* (added 2026-12-18, bead gjn.8).
 - Planning also tunes budgets from usage history: Settings → *Usage monitor* (history strip +
   Refresh now), the nav tier of §4.
 
@@ -116,7 +117,7 @@ Optional keys on Inbox: ↑↓ move selection, Enter = primary action, L = log, 
   line 2; right: "unblocks N" when N > 0, "filed … ago"), **Recent runs** (status dot, short id,
   bead title; line 2 starts with the status word; right: time, *Log →*, whole row opens the log),
   and a collapsed *Declared config*. Both lists share one grid: ids and titles start at the same
-  x. Mockup: `docs/design/mockups/project-flavours.html` (Option 2).
+  x. Mockup: `docs/design/mockups/project-flavours.html` (Option 2). A collapsed *Merge triage · <mode>* section sits under *Declared config*: Off / Shadow, the shadow count, and the always-review patterns, caps and reviewer model behind one Save.
 - **Admin surfaces:** one Save per section; destructive edits confirm.
 
 ## 6. Vocabulary
@@ -131,6 +132,9 @@ Optional keys on Inbox: ↑↓ move selection, Enter = primary action, L = log, 
 | headroom | account usage left before the guard stops runs | quota, credits |
 | burst | a budgeted batch run over a project's ready beads | batch, sprint |
 | activate | the owner's click that lets a project run unattended | enable, approve |
+| triage | LaunchBox's judgement of a finished branch: ten fixed rules, then a reviewer's vote | approval, code review |
+| vote | the reviewer's answer: auto, quick or full | verdict (that word is the gates note's), approval |
+| shadow | triage is on but only records votes; nothing merges | dry run, preview |
 
 **Bead ids:** where the project is already on screen, show the short id (`85ht.1`, not
 `system_migration-85ht.1`), in mono, before the title — it is how sessions and searches name a
@@ -204,3 +208,4 @@ Mockups (Option 2 chosen in each): `docs/design/mockups/inbox-flavours.html`, `p
 | 2026-10-03 | New planning job: which cron job eats headroom → per-job tokens (last 7 days) on Jobs rows | owner, design-gate on bead 5v2.3 | no ranked job covered it; Jobs is where a job is retuned or disabled, and comparing needs the list |
 | 2026-12-18 | New planning job: hold a project for now, lift it at the Mac. Project page: ⋯ *Hold*, ⋯ check item *Phone may lift a hold*, and a strip "On hold since … · Lift hold" only while held. Projects row: "on hold since …" in the meta line | owner, design-gate on bead 6b7.6 (D1, Q2–Q4 all (a)) | gate: `job:` none ranked → new planning job (owner); `surface:` Project / Workbench, Projects / Browser; `reach:` Hold two clicks (⋯), Lift hold one click in the strip; `screen:` net 0 at rest when not held, +1 strip and +1 meta phrase when held; `rule:` leans on §5 (one state control; rare actions in ⋯; strips only when they have something to say). The phone (frontdesk) holds and, with the switch on, lifts; with it off, lifting needs the Mac and Touch ID |
 | 2026-12-18 | Toasts move from the bottom-right corner to the top center, 8 px below the app bar; duration unchanged | owner, after the hold sitting (claude-scheduler-e89) | approval and denial toasts in the bottom-right were easy to miss in dark mode; at the top they sit where the eye already is, under the chips. Applies to every toast (`public/v2/ui.js` `toast()`), not only actionable ones: one place for one kind of message |
+| 2026-12-18 | Merge triage, phase 1 (shadow). Project: collapsed *Merge triage* section (Off / Shadow, shadow count, rules behind one Save). Review: one triage line per triaged row with a *Triage reasons* disclosure; collapsed *Shadow votes* at the foot. Inbox: the triage line in a selected branch's detail. Runs: trigger label "merge triage". The Inbox "Merged automatically" group waits for phase 2 | owner-approved merge-triage design (2026-12-18); design-gate on bead gjn.8 | gate: job: none ranked for the switch and the shadow table -> new planning job; job 2 for the row line. reach: planning tier, two clicks, both collapsed. screen: +1 summary line on Project, +1 meta line per triaged Review row, +1 summary line on Review when history exists, 0 actions at rest. rule: leans on §5 (one state control; collapsed config; no list at rest; actions only for the selected item) and §7 (auto-merge still "not yet") |
