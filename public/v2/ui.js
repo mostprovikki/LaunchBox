@@ -156,10 +156,17 @@ export function toast(msg, kind = '', ms = 3500) {
   if (!toastHost?.isConnected || toastHost.ownerDocument !== document) {
     toastHost = el('div', {
       id: 'v2-toasts',
-      style: 'position:fixed;right:16px;bottom:16px;z-index:80;display:flex;flex-direction:column;gap:8px;max-width:360px;',
+      style: 'position:fixed;left:50%;transform:translateX(-50%);z-index:80;display:flex;flex-direction:column;'
+        + 'align-items:center;gap:8px;width:max-content;max-width:min(480px, calc(100vw - 32px));',
     });
     document.body.appendChild(toastHost);
   }
+  // Top center, 8 px below the sticky app bar (owner, 2026-12-18, claude-scheduler-e89):
+  // bottom-right was easy to miss in dark mode. The bar wraps to two rows below its
+  // natural width, so its edge is read at each toast rather than fixed once.
+  const bar = document.querySelector('.appbar');
+  const below = bar ? Math.round(bar.getBoundingClientRect().bottom) : 0;
+  toastHost.style.top = `${(below > 0 ? below : 8) + 8}px`;
   const color = kind === 'err' ? 'var(--bad)' : kind === 'ok' ? 'var(--ok)' : 'var(--line)';
   const node = el('div', {
     role: 'status',
