@@ -27,7 +27,7 @@ import { onRender } from '../router.js';
 import { statusMeta, beadRunStateKey } from '../state-vocab.js';
 import {
   fmtDate, fmtHm, relAgo, isResume, cardBanner, burstProjectIds, chipFor, claimOrder, priorityPill,
-  shortBeadId, unblocksText, permModeText, stateControl, projectBurst,
+  shortBeadId, unblocksText, permModeText, stateControl, projectBurst, holdLabel,
 } from './projects-logic.js';
 import { openBurstDialog } from './plan-dialogs.js';
 import { openLogDrawer } from './runs-log.js';
@@ -144,6 +144,18 @@ async function onAction(act, btn) {
     } else if (act === 'pause') {
       await api('PUT', `/api/projects/${p.id}`, { state: 'paused' });
       toast(`"${p.name}" paused — nothing new starts from it`);
+    } else if (act === 'hold') {
+      await api('POST', `/api/v2/projects/${encodeURIComponent(p.id)}/hold`, {});
+      toast(`"${p.name}" is on hold — nothing new starts from it`);
+    } else if (act === 'unhold') {
+      // atMac is always sent: the server decides whether Touch ID is needed.
+      let ok = false;
+      await guardedSubmit(btn, async () => {
+        await api('DELETE', `/api/v2/projects/${encodeURIComponent(p.id)}/hold`, { atMac: true });
+        ok = true;
+      }, toast);
+      if (!ok) return;
+      toast(`Hold lifted on "${p.name}"`, 'ok');
     } else if (act === 'poll') {
       const r = await api('POST', `/api/projects/${p.id}/poll`);
       toast(r.skipped === true
@@ -191,6 +203,18 @@ async function removeProject(p) {
       return false;
     }
   }
+}
+
+// The switch asks for the opposite of what is served, then shows what the
+// server says now. A denied Touch ID leaves it as it was.
+async function togglePhoneUnhold(p) {
+  try {
+    const out = await api('PUT', `/api/v2/projects/${encodeURIComponent(p.id)}/phone-unhold`, { allowed: !p.phoneMayUnhold });
+    if (typeof out?.phoneMayUnhold === 'boolean') p.phoneMayUnhold = out.phoneMayUnhold;
+  } catch (err) {
+    toast(failureToast(err) ?? 'could not change that setting', 'err');
+  }
+  paint();
 }
 
 // ---------------- ⋯ menu ----------------
@@ -249,8 +273,14 @@ function moreMenu(p) {
   // link, like the graph: navigating is a read; merging asks for Touch ID there.
   const review = el('a', { role: 'menuitem', href: `#review?id=${encodeURIComponent(p.id)}` }, 'Review queue');
   review.addEventListener('click', () => closeMenu({ refocus: false }));
+  const phone = el('button', {
+    role: 'menuitemcheckbox', 'aria-checked': String(!!p.phoneMayUnhold), 'data-act': 'phone-unhold', 'data-mutating': true,
+  }, [el('span', { 'aria-hidden': 'true' }, p.phoneMayUnhold ? '✓ ' : ''), 'Phone may lift a hold']);
+  phone.addEventListener('click', () => { closeMenu(); togglePhoneUnhold(p); });
   const list = el('div', { class: 'card menu', role: 'menu', 'aria-label': 'More actions', hidden: true }, [
     item('poll', 'Poll now'),
+    p.heldAt ? null : item('hold', 'Hold'),
+    phone,
     review,
     graph,
     item('remove', 'Remove project…', 'danger'),
@@ -299,6 +329,19 @@ function waitingStrip(p) {
     el('b', {}, `${n} branch${n === 1 ? '' : 'es'} waiting to merge`),
     ' from this project. ',
     el('a', { href: '#inbox' }, 'Review in Inbox →'),
+  ]));
+}
+
+// While held (frontdesk): same strip pattern as the waiting strip.
+function holdStrip(p) {
+  const label = holdLabel(p);
+  if (!label) return null;
+  const btn = el('button', { class: 'btn', 'data-mutating': true, 'data-act': 'unhold', style: 'margin-left:8px;' }, 'Lift hold');
+  btn.addEventListener('click', () => onAction('unhold', btn));
+  return el('div', { class: 'banner banner--info', 'data-hold': true, style: 'margin: -6px 0 14px;' }, el('span', {}, [
+    el('b', {}, label.charAt(0).toUpperCase() + label.slice(1)),
+    p.phoneMayUnhold ? ' · the phone may lift it' : null,
+    ' · ', btn,
   ]));
 }
 
@@ -574,6 +617,8 @@ function render() {
     page.appendChild(el('p', { class: 't-meta', style: 'margin: 0 0 12px;' }, w));
   }
 
+  const hold = holdStrip(p);
+  if (hold) page.appendChild(hold);
   const waiting = waitingStrip(p);
   if (waiting) page.appendChild(waiting);
   page.appendChild(factsRow(p));

@@ -22,7 +22,7 @@ import { api, failureToast, degradedReason } from '../api.js';
 import { $, el, clear, pageHead, toast, setDisabledReason, asOfEl } from '../ui.js';
 import { onRender } from '../router.js';
 import {
-  fmtTime, burstSummary, burstProjectIds, listSubline, groupProjects, rowBurst, rowProblem,
+  fmtTime, burstSummary, burstProjectIds, listSubline, groupProjects, rowBurst, rowProblem, holdLabel,
 } from './projects-logic.js';
 import { openBurstDialog } from './plan-dialogs.js';
 
@@ -160,7 +160,10 @@ function readyCell(p) {
 function projectRow(p, ctx) {
   const href = `#project?id=${encodeURIComponent(p.id)}`;
   const problem = rowProblem(p);
+  const held = holdLabel(p);
   const meta = [
+    held ? el('span', { 'data-hold': true }, held) : null,
+    held ? ' · ' : null,
     problem ? el('span', { class: 'p2-issue' }, problem) : null,
     problem ? ' · ' : null,
     el('span', { class: 'mono' }, p.path),

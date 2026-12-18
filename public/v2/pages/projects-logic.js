@@ -100,6 +100,12 @@ export function relAgo(iso, now = Date.now()) {
   return `${Math.round(hrs / 24)}d ago`;
 }
 
+/** "on hold since 25m ago" for a held project (frontdesk hold), else null. */
+export function holdLabel(project, now = Date.now()) {
+  const when = relAgo(project?.heldAt, now);
+  return when ? `on hold since ${when}` : null;
+}
+
 /**
  * The ready count as words. `null` means "never successfully polled" — a
  * different fact from a real zero, and lib/projects.js's readyFor() keeps them

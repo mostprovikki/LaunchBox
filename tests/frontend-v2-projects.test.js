@@ -20,7 +20,7 @@ import {
   fmtTime, fmtDate, relAgo, readyText, readyIsStale, projectActions, isResume,
   summaryBits, cardBanner, priorityPill, claimOrder, beadAge, beadMeta,
   burstSummary, burstProjectIds, chipFor, filterProjects, listSubline, windowLabel, bdVersionText,
-  groupProjects, rowBurst, rowProblem,
+  groupProjects, rowBurst, rowProblem, holdLabel,
 } from '../public/v2/pages/projects-logic.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -903,4 +903,18 @@ test('jsdom: while globally paused the row Burst… and Burst all active… are 
   const all = [...page.querySelectorAll('button')].find((b) => /Burst all active/.test(b.textContent));
   assert.equal(all.disabled, true);
   assert.match(all.getAttribute('data-tip'), /paused \(soft\)/);
+});
+
+test('holdLabel: "on hold since <relative>" for a held project, null otherwise', () => {
+  const now = Date.parse('2026-12-18T10:00:00Z');
+  assert.equal(holdLabel({ heldAt: null }, now), null);
+  assert.equal(holdLabel({}, now), null);
+  assert.equal(holdLabel({ heldAt: '2026-12-18T09:35:00Z' }, now), 'on hold since 25m ago');
+});
+
+test("a held project's row says on hold", async () => {
+  const held = { ...P_ACTIVE, heldAt: new Date(Date.now() - 25 * 60000).toISOString() };
+  await mountList('heldrow', { payload: { ...browserPayload(), projects: [held, P_PAUSED] } });
+  assert.match(rowOf('a1').textContent, /on hold since 25m ago/);
+  assert.doesNotMatch(rowOf('s1').textContent, /on hold/);
 });

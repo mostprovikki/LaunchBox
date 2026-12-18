@@ -154,7 +154,7 @@ test('Project header: Burst… is the one primary, Poll now/Graph/Remove live in
   const items = [...menu().querySelectorAll('[role=menuitem]')].map((n) => n.textContent.trim());
   // claude-scheduler-1xy: §7 moved "Review queue" off the header INTO this menu;
   // btv.24 dropped it, leaving the per-project Review route unreachable from here.
-  assert.deepEqual(items, ['Poll now', 'Review queue', 'Dependency graph', 'Remove project…']);
+  assert.deepEqual(items, ['Poll now', 'Hold', 'Review queue', 'Dependency graph', 'Remove project…']);
   const links = Object.fromEntries([...menu().querySelectorAll('a[role=menuitem]')].map((a) => [a.textContent.trim(), a.getAttribute('href')]));
   assert.deepEqual(links, { 'Review queue': '#review?id=p1', 'Dependency graph': '#graph?id=p1' });
   // The retired header button is gone from the header at rest (it lives in the menu now).
@@ -369,4 +369,50 @@ test('.menu rules are in both launchbox.css copies, which stay byte-identical', 
   for (const sel of ['.menu {', '.menu button, .menu a {', '.menu button:hover, .menu a:hover {', '.menu .danger {']) {
     assert.ok(a.includes(sel), `missing ${sel}`);
   }
+});
+
+// ---------------------------------------------------------------- hold (frontdesk Task 6)
+
+const HELD_AT = new Date(Date.now() - 25 * 60000).toISOString();
+const bodyOf = (calls, method, path) => calls.find((c) => c.method === method && c.path === path)?.body;
+
+test('the project page sends hold, and lift hold with atMac', async () => {
+  let { calls } = await mount('holdsend', { routes: { 'POST /api/v2/projects/p1/hold': { ok: true, heldAt: HELD_AT } } });
+  more().click();
+  assert.equal(menu().querySelector('[data-act=hold]').textContent, 'Hold');
+  menu().querySelector('[data-act=hold]').click();
+  await settle(); await settle();
+  assert.deepEqual(bodyOf(calls, 'POST', '/api/v2/projects/p1/hold'), {});
+
+  let page;
+  ({ calls, page } = await mount('holdlift', {
+    project: { heldAt: HELD_AT, phoneMayUnhold: true },
+    routes: { 'DELETE /api/v2/projects/p1/hold': { ok: true, heldAt: null, via: 'touch-id' } },
+  }));
+  more().click();
+  assert.equal(menu().querySelector('[data-act=hold]'), null, 'Hold is hidden while held');
+  const strip = page.querySelector('[data-hold]');
+  assert.ok(strip);
+  assert.match(strip.textContent, /On hold since 25m ago/);
+  assert.match(strip.textContent, /the phone may lift it/);
+  strip.querySelector('button').click();
+  await settle(); await settle();
+  assert.deepEqual(bodyOf(calls, 'DELETE', '/api/v2/projects/p1/hold'), { atMac: true });
+});
+
+test('the switch sends allowed and shows the served value, not the clicked one', async () => {
+  // The server answers false (a denied Touch ID is a 403 on the real route; an
+  // unchanged value answers 200 with the old value) after a click that asked for true.
+  const { calls, page } = await mount('holdsw', {
+    project: { phoneMayUnhold: false },
+    routes: { 'PUT /api/v2/projects/p1/phone-unhold': { ok: true, projectId: 'p1', phoneMayUnhold: false } },
+  });
+  more().click();
+  const sw = () => menu().querySelector('[role=menuitemcheckbox]');
+  assert.match(sw().textContent, /Phone may lift a hold/);
+  assert.equal(sw().getAttribute('aria-checked'), 'false');
+  sw().click();
+  await settle(); await settle();
+  assert.deepEqual(bodyOf(calls, 'PUT', '/api/v2/projects/p1/phone-unhold'), { allowed: true });
+  assert.equal(page.querySelector('[role=menuitemcheckbox]').getAttribute('aria-checked'), 'false');
 });
