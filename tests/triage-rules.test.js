@@ -9,14 +9,14 @@ import { tmpData } from './helpers.js';
 import { openDb, createProject, createJob, insertRun, updateRun } from '../lib/db.js';
 import { createBranches } from '../lib/branches.js';
 import {
-  evaluateRules, gateFiles, noteVerdict, verdictSince, gatherSignals, RULES,
+  evaluateRules, matchesAlways, gateFiles, noteVerdict, verdictSince, gatherSignals, RULES,
 } from '../lib/triage-rules.js';
 
 const TIP = 'a'.repeat(40);
 const settings = (over = {}) => ({ mode: 'shadow', onSince: '2026-12-01T00:00:00.000Z', alwaysReview: [], maxFiles: null, maxLines: null, ...over });
 const sig = (over = {}) => ({
   mode: 'shadow', gatesDeclared: true, verdict: 'passed', tipSha: TIP, tipSubject: 'feat: x (sp-1)', behind: 0,
-  sensitive: [], changed: ['lib/x.js'], gateFiles: [], refTampered: false, leak: { ok: true, reason: null },
+  sensitive: [], changed: ['lib/x.js'], gateFiles: [], refTampered: false, leak: { ok: true, reason: null }, leakAllow: false,
   numstat: [{ path: 'lib/x.js', added: 5, deleted: 1, binary: false }], diffBytes: 400,
   run: { beadOutcome: 'closed', finishedAt: '2026-12-02T00:00:00.000Z', endTip: TIP }, onSince: '2026-12-01T00:00:00.000Z',
   ...over,
@@ -84,6 +84,25 @@ test('a branch that changes CLAUDE.md or AGENTS.md goes to full review', () => {
   assert.equal(rule(withRows(rowsFor(['docs/claude-notes.md'])), 5).ok, true);
 });
 
+test('a branch that changes a gitleaks ignore file goes to full review', () => {
+  for (const p of ['.gitleaksignore', 'sub/.gitleaksignore', '.gitleaks.toml', 'gitleaks.toml', 'cfg/gitleaks.toml', 'CLAUDE.local.md', 'docs/CLAUDE.local.md']) {
+    const r = rule(withRows(rowsFor([p])), 5);
+    assert.equal(r.ok, false, p);
+    assert.ok(r.reason.includes(p), p);
+  }
+  assert.equal(rule(withRows(rowsFor(['docs/gitleaks-notes.md', 'lib/gitleaksignore.js'])), 5).ok, true);
+});
+
+test('a diff that adds a gitleaks:allow marker fails rule 8', () => {
+  const r = rule(sig({ leakAllow: true }), 8);
+  assert.equal(r.ok, false);
+  assert.equal(r.reason, 'the diff adds a gitleaks:allow marker');
+  assert.equal(rule(sig({ leakAllow: false }), 8).ok, true);
+  const missing = sig(); delete missing.leakAllow;
+  assert.equal(rule(missing, 8).ok, false);
+  assert.equal(rule(missing, 8).reason, 'the diff could not be read');
+});
+
 test('a branch that only adds tests passes rule 6', () => {
   for (const p of ['tests/a.test.js', 'test/x.js', 'src/__tests__/y.js', 'lib/z.spec.ts']) {
     assert.equal(rule(withRows([{ path: p, added: 10, deleted: 0, binary: false }]), 6).ok, true, p);
@@ -135,6 +154,57 @@ test('rule 7: a path matching an always-review glob fails', () => {
   assert.equal(rule(s, 7, settings({ alwaysReview: ['lib/approval*.js'] })).ok, false);
   assert.equal(rule(s, 7, settings({ alwaysReview: ['lib/other*.js'] })).ok, true);
   assert.equal(rule(s, 7, settings()).ok, true);
+  assert.equal(rule(s, 7, settings({ alwaysReview: ['lib'] })).ok, false, 'a bare folder name');
+  assert.equal(rule(s, 7, settings({ alwaysReview: ['approval.js'] })).ok, false, 'a bare file name at any depth');
+  assert.equal(rule(s, 7, settings({ alwaysReview: ['./lib/'] })).ok, false, 'leading ./ and trailing /');
+});
+
+test('an always-review name without a slash matches that file or folder at any depth, dotfiles included', () => {
+  assert.equal(matchesAlways('db/schema.sql', 'db'), true);
+  assert.equal(matchesAlways('src/db/schema.sql', 'db'), true);
+  assert.equal(matchesAlways('lib/approval.js', 'approval.js'), true);
+  assert.equal(matchesAlways('a/b/approval.js', 'approval.js'), true);
+  assert.equal(matchesAlways('db/migrations/001.sql', '*.sql'), true);
+  assert.equal(matchesAlways('x.sql', '*.sql'), true);
+  assert.equal(matchesAlways('config/.env.production', '.env.*'), true);
+  assert.equal(matchesAlways('config/.env.production', 'config'), true);
+  assert.equal(matchesAlways('a/b/secre1.txt', 'secre?.txt'), true);
+  assert.equal(matchesAlways('dbx/schema.sql', 'db'), false, 'a name is not a prefix match');
+  assert.equal(matchesAlways('db/001.sql.bak', '*.sql'), false);
+  assert.equal(matchesAlways('lib/x.js', 'y.js'), false);
+});
+
+test('an always-review path is matched from the repo root and covers everything under it', () => {
+  assert.equal(matchesAlways('lib/auth/x.js', 'lib/auth'), true);
+  assert.equal(matchesAlways('lib/auth/x.js', './lib/auth/'), true);
+  assert.equal(matchesAlways('lib/auth/x.js', 'lib/auth/x.js'), true);
+  assert.equal(matchesAlways('src/lib/auth/x.js', 'lib/auth'), false, 'not from the root');
+  assert.equal(matchesAlways('lib/a.js', 'lib/*'), true);
+  assert.equal(matchesAlways('lib/sub/a.js', 'lib/*'), true, 'through the folder lib/sub');
+  assert.equal(matchesAlways('lib/sub/deep/a.js', 'lib/**'), true);
+  assert.equal(matchesAlways('config/.env.production', 'config/**'), true);
+  assert.equal(matchesAlways('lib/ab.js', 'lib/a?.js'), true);
+  assert.equal(matchesAlways('lib/a/b', 'lib/a?b'), false, '? is never a slash');
+  assert.equal(matchesAlways('lib/a+b.js', 'lib/a+b.js'), true, 'other characters are literal');
+  assert.equal(matchesAlways('lib/aab.js', 'lib/a+b*.js'), false);
+  assert.equal(matchesAlways('lib/axb', 'lib/a.*'), false, 'a dot is a dot');
+  assert.equal(matchesAlways('lib/x.js', 'lib/y.js'), false);
+});
+
+test('**/ matches zero or more folders', () => {
+  assert.equal(matchesAlways('lib/a.sql', 'lib/**/*.sql'), true);
+  assert.equal(matchesAlways('lib/x/y/b.sql', 'lib/**/*.sql'), true);
+  assert.equal(matchesAlways('lib/x/b.txt', 'lib/**/*.sql'), false);
+  assert.equal(matchesAlways('a.sql', '**/a.sql'), true);
+  assert.equal(matchesAlways('x/y/a.sql', '**/a.sql'), true);
+  assert.equal(matchesAlways('lib/foo-bar.js', 'lib/foo**.js'), true, 'any other ** is any run of characters');
+});
+
+test('always-review patterns ignore letter case', () => {
+  assert.equal(matchesAlways('Lib/Approval.JS', 'lib/approval.js'), true);
+  assert.equal(matchesAlways('db/Schema.SQL', 'DB/**'), true);
+  assert.equal(matchesAlways('a/B.sql', '*.SQL'), true);
+  assert.equal(matchesAlways('SRC/DB/x.sql', 'db'), true);
 });
 
 test('rule 8: a tampered ref fails; a refused leak check fails', () => {
@@ -235,6 +305,26 @@ test('gatherSignals refuses a branch that moves while it is read', async () => {
       db, project, branch, beads: { get: async () => ({ notes: '' }) }, branches: moving, settings: settings(),
     }), (e) => e.code === 'moved');
     assert.equal(calls, 2);
+  } finally { db.close?.(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('gatherSignals reports an added gitleaks:allow line', async () => {
+  const data = tmpData();
+  const dir = repo();
+  const db = openDb(join(data, 'test.db'));
+  try {
+    const project = createProject(db, { name: 'demo', path: dir, state: 'active', config: {} });
+    const go = (branch) => gatherSignals({
+      db, project, branch, beads: { get: async () => ({ notes: '' }) }, branches: createBranches(), settings: settings(),
+    });
+    const marked = 'scheduler/demo-abcdef12--sp-1';
+    g(dir, 'checkout', '-q', '-b', marked);
+    writeFileSync(join(dir, 'k.txt'), 'token = example # GITLEAKS:ALLOW\n'); g(dir, 'add', 'k.txt'); g(dir, 'commit', '-q', '-m', 'feat: k (sp-1)');
+    g(dir, 'checkout', '-q', 'main');
+    const plain = 'scheduler/demo-abcdef12--sp-2';
+    branchWithCommit(dir, plain, 'p.txt', 'feat: p (sp-2)');
+    assert.equal((await go(marked)).signals.leakAllow, true);
+    assert.equal((await go(plain)).signals.leakAllow, false);
   } finally { db.close?.(); rmSync(dir, { recursive: true, force: true }); }
 });
 

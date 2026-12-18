@@ -29,7 +29,7 @@ function branchWithCommit(dir, name, file, msg, base = 'main') {
 }
 
 // Records starts; the test finishes a run with (status, resultText), as the real runner would.
-function fakeRunner(db, { skip = null, endAtStart = null } = {}) {
+function fakeRunner(db, { skip = null, endAtStart = null, queue = false } = {}) {
   const events = new EventEmitter();
   events.setMaxListeners(100);
   const starts = [];
@@ -38,7 +38,7 @@ function fakeRunner(db, { skip = null, endAtStart = null } = {}) {
     events, starts,
     start(job, trigger) {
       const id = `rv-${++n}`;
-      const status = skip ? 'skipped' : (endAtStart ?? 'running');
+      const status = skip ? 'skipped' : (endAtStart ?? (queue ? 'queued' : 'running'));
       db.prepare('INSERT INTO runs (id, jobId, status, trigger, createdAt) VALUES (?, ?, ?, ?, ?)').run(id, job.id, status, trigger, new Date().toISOString());
       if (skip) updateRun(db, id, { meta: JSON.stringify({ skipReason: skip }) });
       starts.push({ job, trigger, id });
@@ -77,9 +77,9 @@ function world({ mode = 'shadow', config = { gates: 'npm test' }, notes, outcome
     name: 'demo: sp-1', type: 'claude', cwd: tmpdir(), enabled: false, schedule: { type: 'once', at: ONSINCE },
     params: { prompt: 'x', _projectId: project.id, _beadId: 'sp-1', _beadSpec: { title: 'Add b', description: 'SPEC-DESC', acceptance: 'b exists', notesLen: 0 } },
   });
-  const closeRun = (endTip, finishedAt = '2026-12-02T00:00:00.000Z', beadOutcome = outcome) => {
+  const closeRun = (endTip, finishedAt = '2026-12-02T00:00:00.000Z', beadOutcome = outcome, extra = {}) => {
     const run = insertRun(db, { jobId: beadJob.id, status: 'success', trigger: 'manual' });
-    updateRun(db, run.id, { status: 'success', finishedAt, beadOutcome, meta: JSON.stringify({ endTip }) });
+    updateRun(db, run.id, { status: 'success', finishedAt, beadOutcome, meta: JSON.stringify({ endTip, ...extra }) });
     return run;
   };
   closeRun(tip);
@@ -315,6 +315,33 @@ test('a reviewer run interrupted by a restart is run again once, then counts as 
   } finally { x.cleanup(); }
 });
 
+test('a review left unfinished when the switch went off is closed, not restarted', async () => {
+  const w = world();
+  try {
+    const row = claimTriage(w.db, { projectId: w.project.id, branch: w.branch, beadId: 'sp-1', tipSha: w.tip, mode: 'shadow' });
+    updateTriage(w.db, row.id, { triageRunId: 'gone' });
+    setTriageMode(w.db, w.project.id, 'off');
+    const calls = [];
+    const spy = createTriage({
+      db: w.db, beads: w.beads, runner: w.runner, intervalMs: 3_600_000, worktreeRoot: () => w.root,
+      branches: new Proxy(w.real, { get: (t, k) => (typeof t[k] === 'function' ? (...a) => { calls.push(k); return t[k](...a); } : t[k]) }),
+    });
+    await spy.sweep();
+    const done = latestTriage(w.db, w.project.id, w.branch);
+    assert.equal(done.state, 'done');
+    assert.equal(done.vote, 'full'); assert.equal(done.voteSource, 'fallback'); assert.equal(done.outcome, 'review');
+    assert.deepEqual(done.reasons, ['triage was switched off during the review']);
+    assert.equal(w.runner.starts.length, 0, 'no reviewer starts');
+    assert.deepEqual(calls, [], 'no git work for an off project');
+    // A row whose reviewer run is still running is left alone.
+    const live = claimTriage(w.db, { projectId: w.project.id, branch: 'scheduler/x--sp-9', beadId: 'sp-9', tipSha: 'c'.repeat(40), mode: 'shadow' });
+    w.db.prepare("INSERT INTO runs (id, jobId, status, trigger, createdAt) VALUES ('rv-live', (SELECT id FROM jobs LIMIT 1), 'running', 'triage', ?)").run(new Date().toISOString());
+    updateTriage(w.db, live.id, { triageRunId: 'rv-live' });
+    await spy.sweep();
+    assert.equal(latestTriage(w.db, w.project.id, 'scheduler/x--sp-9').state, 'triaging');
+  } finally { w.cleanup(); }
+});
+
 test('the daemon-start sweep triages a waiting branch with no triage line, once', async () => {
   let numstats = 0;
   const w = world({ wrap: (b) => ({ ...b, numstat: (...a) => { numstats++; return b.numstat(...a); } }) });
@@ -385,6 +412,19 @@ test('the reviewer reads the bead text kept at launch, not what bd says now', as
   } finally { w.cleanup(); }
 });
 
+test('the reviewer is told what LaunchBox saw of the gate command', async () => {
+  const w = world();
+  try {
+    w.closeRun(w.tip, '2026-12-03T00:00:00.000Z', 'closed', { gates: { calls: 3, lastFailed: true } });
+    const p = w.settle();
+    await waitFor(() => w.runner.starts.length === 1);
+    const { prompt } = w.runner.starts[0].job.params;
+    assert.ok(prompt.includes('LaunchBox saw that command run 3 time(s); the last one ended with an error.'));
+    w.runner.finish('rv-1', 'ok', w.vote());
+    await p;
+  } finally { w.cleanup(); }
+});
+
 // A second closed bead (id) with its own branch in the same project.
 function addBead(w, id) {
   const branch = branchFor(w.project, id);
@@ -423,6 +463,40 @@ test('a reviewer run that never reports back times out and frees the project', {
     w.runner.finish('rv-2', 'ok', w.vote({ tipSha: two.tip }));
     await p;
     assert.equal(latestTriage(w.db, w.project.id, two.branch).voteSource, 'reviewer');
+  } finally { w.cleanup(); }
+});
+
+test('a reviewer that waits in the queue is not timed out while it waits', { timeout: 15_000 }, async () => {
+  const w = world({ runOpts: { queue: true }, triageOpts: { reviewWaitMs: 30 } });
+  try {
+    const p = w.settle();
+    await waitFor(() => w.runner.starts.length === 1, 'reviewer start');
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(latestTriage(w.db, w.project.id, w.branch).state, 'triaging', 'still waiting, not timed out');
+    assert.ok(readdirSync(w.root).some((n) => n.startsWith('triage--')), 'the worktree still exists');
+    w.db.prepare("UPDATE runs SET status = 'running' WHERE id = 'rv-1'").run();
+    w.runner.events.emit('change');
+    w.runner.finish('rv-1', 'ok', w.vote());
+    await p;
+    const row = latestTriage(w.db, w.project.id, w.branch);
+    assert.equal(row.state, 'done'); assert.equal(row.voteSource, 'reviewer');
+    assert.equal(w.runner.events.listenerCount('change'), 0, 'the change listener is removed');
+    assert.equal(w.runner.events.listenerCount('done:rv-1'), 0);
+  } finally { w.cleanup(); }
+});
+
+test('a reviewer that starts running after queueing is still timed out when it never reports', { timeout: 15_000 }, async () => {
+  const w = world({ runOpts: { queue: true }, triageOpts: { reviewWaitMs: 30 } });
+  try {
+    const p = w.settle();
+    await waitFor(() => w.runner.starts.length === 1, 'reviewer start');
+    w.db.prepare("UPDATE runs SET status = 'running' WHERE id = 'rv-1'").run();
+    w.runner.events.emit('change');
+    await p;
+    const row = latestTriage(w.db, w.project.id, w.branch);
+    assert.equal(row.voteSource, 'fallback');
+    assert.match(row.reasons.join(' '), /timed out/);
+    assert.equal(w.runner.events.listenerCount('change'), 0);
   } finally { w.cleanup(); }
 });
 

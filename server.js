@@ -857,6 +857,8 @@ export function createApp({
     if (!job) return res.status(404).json({ error: 'job gone' });
     const action = extensions.get(job.type)?.runActions?.find((a) => a.id === req.params.actionId);
     if (!action) return res.status(404).json({ error: 'unknown action' });
+    // A reviewer run holds branch text; resuming it would reopen that session outside the read-only profile.
+    if (job.params?._kind === 'triage') return res.status(409).json(TRIAGE_REFUSAL);
     if (action.requiresRunMeta && !run.meta?.[action.requiresRunMeta]) {
       return res.status(400).json({ error: `run has no ${action.requiresRunMeta}` });
     }
@@ -2064,6 +2066,9 @@ export function createApp({
       const g = b.alwaysReview;
       if (!Array.isArray(g) || g.length > 50 || !g.every((x) => typeof x === 'string' && x.length >= 1 && x.length <= 200 && !/[\0\r\n]/.test(x))) {
         return res.status(400).json({ error: '`alwaysReview` must be at most 50 globs of 1 to 200 characters, with no NUL or line break' });
+      }
+      if (g.some((x) => x.startsWith('/') || /[\\\][{}!()]/.test(x))) {
+        return res.status(400).json({ error: 'always-review patterns support only *, ** and ?' });
       }
       patch.alwaysReview = g;
     }

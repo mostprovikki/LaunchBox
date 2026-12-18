@@ -15,11 +15,29 @@ function tail(s, n) {
 
 const squash = (s) => String(s).replace(/\s+/g, ' ').trim();
 
+// Lines that start with one of these belong to LaunchBox. Text from the run (agent text,
+// passthrough lines) that starts with one is prefixed, so it cannot pass as ours.
+const MARKER = /^\s*[\u21b3\u2699\u25a0\u25b6\u23f9]/u;
+const said = (l) => (MARKER.test(l) ? `(said) ${l}` : l);
+// Split on every line break a log reader may honour, so a marker cannot hide behind \r or U+2028/9.
+const pieces = (t) => t.split(/\r\n|[\r\n\u2028\u2029]/);
+
+const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// True when `command` is the gates command itself, optionally after `cd <path> &&` and
+// followed by `2>&1` and/or one `| tail|head` count. Anything else is not a gate call.
+export function isGateCall(command, gates) {
+  const g = gates ? squash(gates) : '';
+  if (!g) return false;
+  const re = new RegExp(`^(?:cd [^\\s;&|]+ && )?${escRe(g)}(?: 2>&1)?(?: \\| (?:tail|head) (?:-\\d+|-n \\d+))?$`);
+  return re.test(squash(command ?? ''));
+}
+
 export function createFormatter({ onLine, onProgress, onMeta, gates = null } = {}) {
   let buf = '';
   // ids of Bash calls running the project's gates; their result tail is logged.
   const gateCalls = new Set();
-  const gatesKey = gates ? squash(gates) : '';
+  let gateResults = 0;
   let toolCalls = 0;
   // Set once the runner has asked this run to wind down. The CLI reports an
   // interrupted turn as `error_during_execution` with is_error: true — correct
@@ -39,11 +57,11 @@ export function createFormatter({ onLine, onProgress, onMeta, gates = null } = {
     } else if (ev.type === 'assistant') {
       for (const c of ev.message?.content ?? []) {
         if (c.type === 'text' && c.text?.trim()) {
-          line(c.text.trim());
+          for (const piece of pieces(c.text.trim())) line(said(piece));
           progress('writing');
         } else if (c.type === 'tool_use') {
           toolCalls++;
-          if (gatesKey && c.id && c.name === 'Bash' && squash(c.input?.command ?? '').includes(gatesKey)) gateCalls.add(c.id);
+          if (gates && c.id && c.name === 'Bash' && isGateCall(c.input?.command, gates)) gateCalls.add(c.id);
           line(`⚙ ${c.name} ${short(JSON.stringify(c.input ?? {}))}`);
           progress(c.name);
         }
@@ -53,6 +71,8 @@ export function createFormatter({ onLine, onProgress, onMeta, gates = null } = {
       for (const c of blocks) {
         if (c.type !== 'tool_result' || !gateCalls.has(c.tool_use_id)) continue;
         gateCalls.delete(c.tool_use_id);
+        gateResults++;
+        onMeta?.({ gates: { calls: gateResults, lastFailed: c.is_error === true } });
         const text = Array.isArray(c.content)
           ? c.content.filter((b) => b?.type === 'text').map((b) => b.text).join('\n')
           : String(c.content ?? '');
@@ -86,7 +106,7 @@ export function createFormatter({ onLine, onProgress, onMeta, gates = null } = {
     try {
       handle(JSON.parse(trimmed));
     } catch {
-      line(trimmed); // stderr-ish / non-JSON output
+      for (const piece of pieces(trimmed)) line(said(piece)); // stderr-ish / non-JSON output
     }
   }
 

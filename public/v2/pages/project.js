@@ -636,7 +636,10 @@ function triageForm(t) {
     type: 'number', name, min: '1', class: 'field', value: t[name] ?? '', placeholder: String(t.defaults?.[name] ?? ''),
   });
   const form = el('form', {}, [
-    field('Always review', el('textarea', { name: 'alwaysReview', rows: '3', class: 'field field--mono', style: 'width:100%;', placeholder: 'one glob per line, e.g. db/**' }, (t.alwaysReview ?? []).join('\n'))),
+    field('Always review', [
+      el('textarea', { name: 'alwaysReview', rows: '3', class: 'field field--mono', style: 'width:100%;', placeholder: 'one pattern per line, e.g. db' }, (t.alwaysReview ?? []).join('\n')),
+      el('div', { class: 't-meta' }, 'One pattern per line. A name without a slash matches that file or folder anywhere (db, approval.js). A path is matched from the repo root (lib/auth). * stays inside one folder, ** crosses folders. Everything under a match is covered. Letter case is ignored.'),
+    ]),
     // Three equal columns that wrap to one on a narrow screen.
     el('div', { style: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:14px;' }, [
       field('Max files', num('maxFiles')),

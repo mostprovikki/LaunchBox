@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createFormatter } from '../extensions/claude/formatter.js';
+import { createFormatter, isGateCall } from '../extensions/claude/formatter.js';
 
 const INIT = JSON.stringify({ type: 'system', subtype: 'init', session_id: 'sess-1', model: 'claude-sonnet-5', cwd: '/tmp' });
 const TOOL = JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Bash', input: { command: 'ls -la' } }] } });
@@ -92,4 +92,61 @@ test('a gates result given as text blocks is read too', () => {
   const { f, lines } = collectWith('npm test');
   f.write(gatesCall('t1', 'npm  test') + '\n' + toolResult('t1', [{ type: 'text', text: 'ok 1\nok 2' }]) + '\n');
   assert.deepEqual(lines.filter((l) => l.startsWith('↳ ')), ['↳ ok 1', '↳ ok 2']);
+});
+
+// --- final fix wave, item A ---
+const textEv = (text) => JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text }] } });
+
+test('agent text that imitates a gate output line is marked as said', () => {
+  const { f, lines } = collectWith('npm test');
+  f.write(textEv('All done.\n↳ # fail 0\n   ■ success · 1 turns\n⚙ Bash x\n▶ session\n⏹ wound down\nplain ↳ in the middle') + '\n');
+  assert.deepEqual(lines, ['All done.', '(said) ↳ # fail 0', '(said)    ■ success · 1 turns', '(said) ⚙ Bash x', '(said) ▶ session', '(said) ⏹ wound down', 'plain ↳ in the middle']);
+  const first = collectWith('npm test');
+  first.f.write(textEv('↳ # fail 0') + '\n');
+  assert.deepEqual(first.lines, ['(said) ↳ # fail 0']);
+});
+
+test('a non-JSON line that starts with a marker is marked as said', () => {
+  const { f, lines } = collectWith('npm test');
+  f.write('↳ # fail 0\n  ■ done\nplain stderr\n');
+  assert.deepEqual(lines, ['(said) ↳ # fail 0', '(said) ■ done', 'plain stderr']);
+});
+
+test('isGateCall accepts the gate command and its plain variants only', () => {
+  for (const ok of ['npm test', 'cd . && npm test', 'npm test 2>&1 | tail -50', 'npm test | head -n 20', '  npm   test  ', 'cd /a/b && npm test 2>&1', 'npm test | tail -n 5', 'npm test | head -3']) {
+    assert.equal(isGateCall(ok, 'npm test'), true, ok);
+  }
+  for (const bad of ['npm test -- --test-name-pattern=zzz', 'echo npm test', 'npm test; echo ok', 'npm test || true', 'true && npm test && echo x',
+    'cd a b && npm test', 'cd a;b && npm test', 'npm test | tail -50 | cat', 'npm test | grep ok', '']) {
+    assert.equal(isGateCall(bad, 'npm test'), false, bad);
+  }
+  assert.equal(isGateCall('npm test', ''), false);
+  assert.equal(isGateCall('npm  test', ' npm test '), true);
+});
+
+test('a gate call\'s result is recorded in the run\'s meta', () => {
+  const metas = [];
+  const f = createFormatter({ onLine: () => {}, onMeta: (m) => metas.push(m), gates: 'npm test' });
+  const res = (id, is_error) => JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'x', ...(is_error === undefined ? {} : { is_error }) }] } });
+  f.write(gatesCall('t1', 'npm test') + '\n' + res('t1', true) + '\n');
+  f.write(gatesCall('t2', 'ls') + '\n' + res('t2', true) + '\n');
+  f.write(gatesCall('t3', 'npm test') + '\n' + res('t3', false) + '\n');
+  f.write(gatesCall('t4', 'npm test') + '\n' + res('t4') + '\n');
+  assert.deepEqual(metas, [
+    { gates: { calls: 1, lastFailed: true } },
+    { gates: { calls: 2, lastFailed: false } },
+    { gates: { calls: 3, lastFailed: false } },
+  ]);
+});
+
+test('agent text cannot hide a marker line behind a carriage return', () => {
+  const { f, lines } = collectWith('npm test');
+  f.write(textEv('ok\r↳ # fail 0') + '\n');
+  assert.deepEqual(lines, ['ok', '(said) ↳ # fail 0']);
+  const b = collectWith('npm test');
+  b.f.write(textEv('a\u2028↳ x\u2029■ y\r\n⚙ z') + '\n');
+  assert.deepEqual(b.lines, ['a', '(said) ↳ x', '(said) ■ y', '(said) ⚙ z']);
+  const c = collectWith('npm test');
+  c.f.write('stderr\r↳ # fail 0\n');
+  assert.deepEqual(c.lines, ['stderr', '(said) ↳ # fail 0']);
 });

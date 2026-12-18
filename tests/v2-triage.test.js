@@ -170,6 +170,19 @@ test('with no approver wired, triage cannot be turned on', async (t) => {
   assert.equal((await call(base(), 'PUT', tP(p.id), { mode: 'off' })).status, 200);
 });
 
+test('an always-review pattern with unsupported characters is 400 before any prompt', async (t) => {
+  const { db, server, base, approval } = await boot();
+  t.after(() => server.close());
+  const p = mk(db);
+  for (const g of ['/abs/path', 'a\\b', 'a[b]', 'a{b,c}', '!a', 'a(b)', 'x]', 'x}', 'x)']) {
+    const r = await call(base(), 'PUT', sP(p.id), { alwaysReview: ['ok/**', g] });
+    assert.equal(r.status, 400, g);
+    assert.equal(r.body.error, 'always-review patterns support only *, ** and ?', g);
+  }
+  assert.equal(approval.asked.length, 0);
+  assert.deepEqual(getTriageSettings(db, p.id).alwaysReview, []);
+});
+
 test('bad globs or caps are 400 before any prompt; a valid change asks Touch ID without grace', async (t) => {
   const { db, server, base, approval } = await boot();
   t.after(() => server.close());

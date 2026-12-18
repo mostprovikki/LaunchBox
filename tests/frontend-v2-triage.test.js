@@ -102,6 +102,14 @@ test('the project section offers Off and Shadow only', async () => {
   assert.deepEqual(names, ['Always review', 'Max files', 'Max lines', 'Reviewer model']);
 });
 
+test('the always-review hint explains names, paths, wildcards and letter case', async () => {
+  await mount();
+  const hint = [...section().querySelectorAll('*')].find((n) => n.children.length === 0 && n.textContent.startsWith('One pattern per line.'));
+  assert.ok(hint, 'a hint sits in the form');
+  assert.equal(hint.textContent, 'One pattern per line. A name without a slash matches that file or folder anywhere (db, approval.js). A path is matched from the repo root (lib/auth). * stays inside one folder, ** crosses folders. Everything under a match is covered. Letter case is ignored.');
+  assert.equal(hint.closest('label').firstChild.textContent.trim(), 'Always review');
+});
+
 test('the project section sends the mode and shows the served value, not the clicked one', async () => {
   // The server answers "off" to a click on Shadow (a refusal that still returned 200,
   // or a race): the page must show what the server said.

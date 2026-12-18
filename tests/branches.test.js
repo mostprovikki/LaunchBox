@@ -3,11 +3,11 @@
 // fake that agrees with my reading of them proves only that I can type my reading twice.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, execFile } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, chmodSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, isAbsolute } from 'node:path';
-import { createBranches, parseBeadId, BranchError, unexpectedRefMoves } from '../lib/branches.js';
+import { createBranches, parseBeadId, BranchError, unexpectedRefMoves, NO_HOOKS } from '../lib/branches.js';
 
 const g = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8' });
 function repo(branch = 'main') {
@@ -44,6 +44,23 @@ test('list: only scheduler/* branches with commits not in main, with counts, sho
     assert.match(sp1.shortstat, /1 file changed/);
     assert.equal(sp1.snapshotTip, false);
     assert.equal(rows.find((r) => r.beadId === 'sp-2').snapshotTip, true, 'a wip(...) tip is flagged');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('list: its git calls carry NO_HOOKS, and the diff call refuses external diff and textconv drivers', async () => {
+  const dir = repo();
+  try {
+    branchWithCommit(dir, 'scheduler/p-1--sp-1', 'b.txt', 'feat: b (sp-1)');
+    const seen = [];
+    const b = createBranches({ execFileFn: (cmd, args, opts, cb) => { seen.push(args); return execFile(cmd, args, opts, cb); } });
+    assert.equal((await b.list(dir)).length, 1);
+    for (const sub of ['for-each-ref', 'rev-list', 'log', 'diff']) {
+      const calls = seen.filter((a) => a.includes(sub) && !a.includes('rev-parse'));
+      assert.ok(calls.length >= 1, `a ${sub} call was made`);
+      for (const a of calls) assert.deepEqual(a.slice(0, NO_HOOKS.length), NO_HOOKS, `${sub} starts with NO_HOOKS`);
+    }
+    const diff = seen.find((a) => a.includes('--shortstat'));
+    assert.ok(diff.includes('--no-ext-diff') && diff.includes('--no-textconv'));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

@@ -11,7 +11,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import {
   openDb, listRuns, getSetting, setSetting, recordRunUsage,
   createProject, getProject, setProjectHold, acquireLease, listJobsByProject, createJob, getJob, findJobByBead,
-  listJobs, listProjects, updateProject, insertRun, updateRun, upsertSession,
+  listJobs, listProjects, updateProject, insertRun, updateRun, upsertSession, updateJob,
 } from '../lib/db.js';
 import { createBeads } from '../lib/beads.js';
 import { createProjects, parseProjectConfig } from '../lib/projects.js';
@@ -239,6 +239,24 @@ test('run-now, runs list, log, resume action', async (t) => {
 
   r = await req(base(), 'POST', `/api/runs/${runId}/actions/nope`);
   assert.equal(r.status, 404);
+});
+
+test('a reviewer run cannot be resumed in Terminal', async (t) => {
+  const { db, server, base, spawnFn, osaCalls } = await boot();
+  t.after(() => server.close());
+  const { body: job } = await req(base(), 'POST', '/api/jobs', jobPayload({ cwd: tmpDir('cs-triage-run-') }));
+  const { body: run } = await req(base(), 'POST', `/api/jobs/${job.id}/run`);
+  const child = spawnFn.calls[0].child;
+  child.stdout.emit('data', Buffer.from(JSON.stringify({ type: 'system', subtype: 'init', session_id: 'sess-rv', model: 'm' }) + '\n'));
+  child.emit('close', 0);
+  await sleep(30);
+  // Same run, now owned by a reviewer job: the resume must be refused before the action runs.
+  updateJob(db, job.id, { params: { ...getJob(db, job.id).params, _kind: 'triage' } });
+  const r = await req(base(), 'POST', `/api/runs/${run.id}/actions/resume`);
+  assert.equal(r.status, 409);
+  assert.equal(r.body.code, 'triage-run');
+  assert.match(r.body.error, /merge-triage reviewer run/);
+  assert.equal(osaCalls.length, 0);
 });
 
 test('a resume of a run whose cwd is gone answers 500 and never calls osascript', async (t) => {
