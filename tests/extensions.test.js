@@ -4,7 +4,9 @@ import { loadExtensions, manifest, validateFields } from '../lib/extensions.js';
 import template from '../extensions/_template/index.js';
 import { extensions, tmpData, tmpDir } from './helpers.js';
 import { execFileSync } from 'node:child_process';
-import { readFileSync, mkdirSync, existsSync } from 'node:fs';
+import { readFileSync, mkdirSync, existsSync, realpathSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dataDir } from '../lib/paths.js';
 import { join } from 'node:path';
 import { resumeShellCommand } from '../extensions/claude/index.js';
 import { runHooksDir, installRunHooks } from '../lib/run-profile.js';
@@ -221,4 +223,122 @@ test('resume: a cwd holding $(...) is a path, never a command', () => {
 
 test('resume: a cwd that is not a directory is refused', () => {
   assert.throws(() => resumeShellCommand('/nonexistent/x', 'claude', 'abc'), /not an existing directory/);
+});
+
+// ---- merge triage: the read-only reviewer run kind ----
+const TIP = 'a'.repeat(40);
+function triageJob(over = {}, paramsOver = {}) {
+  const cwd = over.cwd ?? tmpDir('cs-triage-wt-');
+  return {
+    id: 'tj', cwd,
+    params: { prompt: 'review', model: 'haiku', permMode: 'default', _kind: 'triage', _projectId: 'p1',
+      _projectPath: '/repo', _commonDir: '/repo/.git', _triage: { tipSha: TIP }, ...paramsOver },
+    ...over,
+  };
+}
+const triageSetting = (k, d) => d;
+const flagValue = (args, flag) => args[args.indexOf(flag) + 1];
+
+test("a triage run gets Read, Glob and Grep only, under dontAsk, restricted, with no MCP", () => {
+  tmpData();
+  const claude = extensions.get('claude');
+  const { args, envMode } = claude.command(triageJob(), { setting: triageSetting });
+  assert.ok(args.includes('--restricted'));
+  assert.ok(args.includes('--strict-mcp-config'));
+  assert.equal(flagValue(args, '--tools'), 'Read Glob Grep');
+  assert.equal(flagValue(args, '--permission-mode'), 'dontAsk');
+  assert.equal(args.includes('--dangerously-skip-permissions'), false);
+  assert.equal(args.includes('--permission-prompts'), false);
+  assert.equal(envMode, 'replace');
+});
+
+test("a triage run may read only inside its worktree", () => {
+  tmpData();
+  const claude = extensions.get('claude');
+  const job = triageJob();
+  const { args } = claude.command(job, { setting: triageSetting });
+  const allowed = args.slice(args.indexOf('--allowedTools') + 1);
+  const real = realpathSync(job.cwd);
+  const want = [...new Set([job.cwd, real])].map((v) => `Read(/${v}/**)`);
+  assert.deepEqual(allowed, want);
+  for (const bare of ['Read', 'Glob', 'Grep']) assert.equal(allowed.includes(bare), false, bare);
+});
+
+test("a triage run's sandbox allows no writes and no network, and denies the data dir and ~/.frontdesk", () => {
+  tmpData();
+  const claude = extensions.get('claude');
+  const job = triageJob();
+  const { args } = claude.command(job, { setting: triageSetting });
+  const s = JSON.parse(flagValue(args, '--settings'));
+  assert.equal(s.sandbox.enabled, true);
+  assert.equal(s.sandbox.autoAllowBashIfSandboxed, false);
+  assert.equal(s.sandbox.allowUnsandboxedCommands, false);
+  assert.deepEqual(s.sandbox.network, { allowedDomains: [], allowLocalBinding: false });
+  assert.deepEqual(s.sandbox.filesystem.allowWrite, []);
+  assert.equal('allowRead' in s.sandbox.filesystem, false);
+  for (const p of [job.cwd, '/repo', '/repo/.git']) assert.ok(s.sandbox.filesystem.denyWrite.includes(p), p);
+  assert.ok(s.sandbox.filesystem.denyRead.includes(dataDir()));
+  assert.ok(s.sandbox.filesystem.denyRead.includes(join(homedir(), '.frontdesk')));
+  for (const t of ['Bash', 'Edit', 'Write', 'NotebookEdit', 'WebFetch', 'WebSearch']) assert.ok(s.permissions.deny.includes(t), t);
+  assert.equal(new Set(s.permissions.deny).size, s.permissions.deny.length, 'no duplicate rules');
+});
+
+test("a triage job missing its project path or tip throws instead of running unconfined", () => {
+  tmpData();
+  const claude = extensions.get('claude');
+  assert.throws(() => claude.command(triageJob({}, { _projectPath: '' }), { setting: triageSetting }), /_projectPath/);
+  assert.throws(() => claude.command(triageJob({}, { _commonDir: undefined }), { setting: triageSetting }), /_commonDir/);
+  assert.throws(() => claude.command(triageJob({}, { _projectId: undefined }), { setting: triageSetting }), /_projectId/);
+  assert.throws(() => claude.command(triageJob({}, { _triage: {} }), { setting: triageSetting }), /tipSha/);
+  assert.throws(() => claude.command(triageJob({}, { _triage: undefined }), { setting: triageSetting }), /tipSha/);
+  assert.throws(() => claude.command(triageJob({ cwd: '' }), { setting: triageSetting }), /cwd/);
+});
+
+test("a job marked triage that also names a bead throws", () => {
+  tmpData();
+  const claude = extensions.get('claude');
+  assert.throws(() => claude.command(triageJob({}, { _beadId: 'sp-1' }), { setting: triageSetting }), /_beadId/);
+  assert.throws(() => claude.command(triageJob({}, { _beadId: undefined }), { setting: triageSetting }), /_beadId/);
+});
+
+test("a triage job with permMode auto still gets no skip-permissions flag", () => {
+  tmpData();
+  const claude = extensions.get('claude');
+  const { args } = claude.command(triageJob({}, { permMode: 'auto', extraArgs: '--dangerously-skip-permissions' }), { setting: triageSetting });
+  assert.equal(args.includes('--dangerously-skip-permissions'), false);
+  assert.equal(flagValue(args, '--permission-mode'), 'dontAsk');
+});
+
+test("a triage run under the data dir can read its worktree and nothing else there", () => {
+  const data = realpathSync(tmpData());
+  writeFileSync(join(data, 'token'), 'secret');
+  mkdirSync(join(data, 'logs')); writeFileSync(join(data, 'logs', 'a.log'), 'x');
+  mkdirSync(join(data, 'worktrees', 'mine'), { recursive: true });
+  mkdirSync(join(data, 'worktrees', 'other'));
+  const claude = extensions.get('claude');
+  const { args } = claude.command(triageJob({ cwd: join(data, 'worktrees', 'mine') }), { setting: triageSetting });
+  const deny = JSON.parse(flagValue(args, '--settings')).permissions.deny;
+  for (const r of [`Read(//${data.slice(1)}/token)`, `Read(//${data.slice(1)}/logs/**)`, `Read(//${data.slice(1)}/worktrees/other/**)`]) {
+    assert.ok(deny.includes(r), r);
+  }
+  for (const v of new Set([data, dataDir()])) {
+    const b = `//${v.slice(1)}`;
+    for (const r of [`Read(${b}/**)`, `Read(${b}/worktrees)`, `Read(${b}/worktrees/**)`, `Read(${b}/worktrees/mine)`, `Read(${b}/worktrees/mine/**)`]) {
+      assert.equal(deny.includes(r), false, r);
+    }
+  }
+});
+
+test("a triage run outside the data dir keeps the whole data dir unreadable", () => {
+  const data = realpathSync(tmpData());
+  const claude = extensions.get('claude');
+  const { args } = claude.command(triageJob(), { setting: triageSetting });
+  const deny = JSON.parse(flagValue(args, '--settings')).permissions.deny;
+  assert.ok(deny.includes(`Read(//${data.slice(1)}/**)`));
+});
+
+test("a reviewer is never given the data dir itself as its worktree", () => {
+  const data = tmpData();
+  const claude = extensions.get('claude');
+  assert.throws(() => claude.command(triageJob({ cwd: data }), { setting: triageSetting }), /data dir/);
 });

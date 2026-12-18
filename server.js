@@ -49,6 +49,8 @@ const ROOT = dirname(fileURLToPath(import.meta.url));
 // some size that stops being true, and 200 one-shot entries on a job is already
 // well past anything worth confirming in one click.
 const PLAN_SLOT_MAX = 200;
+// A merge-triage reviewer job belongs to the engine: no client may run or edit it.
+const TRIAGE_REFUSAL = { code: 'triage-run', error: 'This is a merge-triage reviewer run that LaunchBox manages itself; it cannot be run or edited by hand.' };
 
 // The one honest asterisk on "the scheduler never touches your checkout" (M4a
 // §4a.6, decision (b) settled with the user). `bd close` appends to a git-tracked
@@ -722,6 +724,7 @@ export function createApp({
   app.put('/api/jobs/:id', async (req, res) => {
     const existing = getJob(db, req.params.id);
     if (!existing) return res.status(404).json({ error: 'not found' });
+    if (existing.params?._kind === 'triage') return res.status(409).json(TRIAGE_REFUSAL);
     const merged = { ...existing, ...req.body, params: { ...existing.params, ...(req.body?.params ?? {}) } };
     // Toggling enabled on an existing once-job whose time passed: allow disable, block enable.
     const v = validateJob(merged, extensions, { windows: windows() });
@@ -796,6 +799,7 @@ export function createApp({
   app.post('/api/jobs/:id/run', (req, res) => {
     const job = getJob(db, req.params.id);
     if (!job) return res.status(404).json({ error: 'not found' });
+    if (job.params?._kind === 'triage') return res.status(409).json(TRIAGE_REFUSAL);
     // A bead started by hand takes the retry-now path (D12): the same hold, pause,
     // cap, lease, claim, re-read and budget guards, and the same refusal codes.
     // No runId is asked for: this click is on the job, not on one hand-back the

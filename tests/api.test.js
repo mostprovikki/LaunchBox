@@ -2609,3 +2609,47 @@ test('Run again now on a bead run starts the bead through the poller when retry-
   assert.equal(runs.length, 2);
   assert.ok(runs.some((x) => x.id === r.body.id));
 });
+
+// Merge triage: a triage job is built by the daemon's engine only. The public routes
+// neither run nor edit one, and cannot mint one.
+function triageRow(db) {
+  return createJob(db, {
+    name: 'triage: sp-1', type: 'claude', enabled: false, cwd: tmpdir(),
+    params: { prompt: 'review', model: 'haiku', permMode: 'default', _kind: 'triage', _projectId: 'p1' },
+    schedule: { type: 'once', at: new Date().toISOString() },
+  });
+}
+
+test('Run again now and edit both refuse a triage job before any prompt', async (t) => {
+  const { server, base, approval, db } = await bootGated({ ok: true });
+  t.after(() => server.close());
+  const row = triageRow(db);
+  const before = JSON.stringify(getJob(db, row.id));
+
+  let r = await req(base(), 'POST', `/api/jobs/${row.id}/run`, {});
+  assert.equal(r.status, 409);
+  assert.equal(r.body.code, 'triage-run');
+  assert.equal(typeof r.body.error, 'string');
+
+  r = await req(base(), 'PUT', `/api/jobs/${row.id}`, { name: 'renamed', enabled: true });
+  assert.equal(r.status, 409);
+  assert.equal(r.body.code, 'triage-run');
+
+  assert.equal(approval.asked.length, 0, 'nobody is asked');
+  assert.equal(JSON.stringify(getJob(db, row.id)), before, 'the row is unchanged');
+  assert.deepEqual(listRuns(db, { jobId: row.id }), [], 'nothing was started');
+});
+
+test('a job made or edited through the API cannot be marked triage', async (t) => {
+  const { server, base, db } = await bootGated({ ok: true });
+  t.after(() => server.close());
+  let r = await req(base(), 'POST', '/api/jobs', jobPayload({ params: { _kind: 'triage' }, _kind: 'triage' }));
+  assert.equal(r.status, 201);
+  assert.equal('_kind' in getJob(db, r.body.id).params, false);
+
+  r = await req(base(), 'PUT', `/api/jobs/${r.body.id}`, { params: { _kind: 'triage' }, _kind: 'triage', name: 'edited' });
+  assert.equal(r.status, 200);
+  const after = getJob(db, r.body.id);
+  assert.equal(after.name, 'edited');
+  assert.equal('_kind' in after.params, false);
+});

@@ -4,12 +4,37 @@ import { join } from 'node:path';
 import { splitArgs } from '../../lib/validate.js';
 import { dataDir } from '../../lib/paths.js';
 import { BD_RUN_ACTOR } from '../../lib/beads.js';
-import { allowedTools, beadRunEnv, runSettings, writeRunGitConfig, runHooksDir, shq } from '../../lib/run-profile.js';
+import { allowedTools, beadRunEnv, runSettings, triageSettings, triageAllowedTools, writeRunGitConfig, runHooksDir, shq } from '../../lib/run-profile.js';
 import { createFormatter } from './formatter.js';
 
 // A job LaunchBox made from a bead (lib/projects.js) runs unattended.
 export function isBeadRun(params) {
   return Boolean(typeof params._beadId === 'string' && params._beadId);
+}
+
+// A merge-triage reviewer run (lib/triage-review.js): built by the daemon's engine, never by a
+// client. It reads one worktree and nothing else; its final message is the vote.
+export function isTriageRun(params) {
+  return params?._kind === 'triage';
+}
+
+export const TRIAGE_TOOLS = ['Read', 'Glob', 'Grep'];
+
+const nonEmpty = (v) => typeof v === 'string' && v.length > 0;
+
+function triageRun(job, args) {
+  const p = job.params;
+  const need = { cwd: job.cwd, _projectPath: p._projectPath, _commonDir: p._commonDir, _projectId: p._projectId, 'tipSha (_triage.tipSha)': p._triage?.tipSha };
+  for (const [k, v] of Object.entries(need)) {
+    if (!nonEmpty(v)) throw new Error(`triage run has no ${k}; refusing to run it unconfined`);
+  }
+  if ('_beadId' in p) throw new Error('a triage run must not name a bead (_beadId); refusing to run it');
+  // No extraArgs and no permMode: a reviewer's confinement is not configurable.
+  args.push('--restricted', '--strict-mcp-config', '--tools', TRIAGE_TOOLS.join(' '),
+    '--permission-mode', 'dontAsk',
+    '--settings', JSON.stringify(triageSettings({ cwd: job.cwd, projectPath: p._projectPath, commonDir: p._commonDir, dataDir: dataDir() })),
+    '--allowedTools', ...triageAllowedTools({ cwd: job.cwd }));
+  return { args, env: beadRunEnv(process.env, {}), envMode: 'replace' };
 }
 
 // `--restricted` removes Bash unless `--tools` names it (Bash probed, CLI 2.1.322).
@@ -132,6 +157,7 @@ export default {
     const p = job.params;
     const args = ['-p', p.prompt, '--output-format', 'stream-json', '--verbose'];
     if (p.model !== 'default') args.push('--model', p.model);
+    if (isTriageRun(p)) return { cmd: setting('claudePath', 'claude'), ...triageRun(job, args) };
     if (isBeadRun(p)) return { cmd: setting('claudePath', 'claude'), ...beadRun(job, args) };
     if (p.permMode === 'acceptEdits') args.push('--permission-mode', 'acceptEdits');
     if (p.permMode === 'auto') args.push('--dangerously-skip-permissions');
