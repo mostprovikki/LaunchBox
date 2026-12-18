@@ -8,6 +8,7 @@ import { tmpData, tmpDir } from './helpers.js';
 import {
   shq, allowedTools, denyRules, runSettings, runGitConfig, writeRunGitConfig, runHooksDir, installRunHooks, beadRunEnv,
 } from '../lib/run-profile.js';
+import { triageSettings } from '../lib/run-profile.js';
 import { BD_RUN_ACTOR, isSchedulerActor } from '../lib/beads.js';
 
 // claude-scheduler-3xc.2: what an unattended Claude run may do. The values are
@@ -296,7 +297,7 @@ test('runSettings protects worktree root protected files even when config.cwd is
   for (const p of [
     '/wt/.scheduler.json', '/wt/.claude', '/wt/.beads', '/wt/.git',
     '/wt/packages/app/.scheduler.json', '/wt/packages/app/.beads', '/wt/packages/app/.git',
-    '/repo/.scheduler.json', '/repo/.git',
+    '/repo/.scheduler.json',
   ]) {
     assert.ok(w.includes(p), `denyWrite includes ${p}`);
   }
@@ -352,4 +353,143 @@ test('an agent run writes beads as the run actor, which the poller treats as the
   const env = beadRunEnv({ PATH: '/bin', BEADS_ACTOR: 'jane' }, { BEADS_ACTOR: BD_RUN_ACTOR });
   assert.equal(env.BEADS_ACTOR, 'launchbox-run');
   assert.equal(isSchedulerActor(BD_RUN_ACTOR), true);
+});
+
+// --- claude-scheduler-6mx: a bead run's own worktree under the data dir ---
+function dataWithWorktrees() {
+  const data = tmpDir('cs-6mx-data-');
+  writeFileSync(join(data, 'token'), 't');
+  mkdirSync(join(data, 'logs'));
+  writeFileSync(join(data, 'logs', 'a.log'), 'x');
+  mkdirSync(join(data, 'worktrees', 'mine'), { recursive: true });
+  mkdirSync(join(data, 'worktrees', 'other'));
+  return data;
+}
+const profileArgs = (data, wt) => ({
+  projectPath: '/repo', dataDir: data, beadId: 'sp-1', cwd: wt, commonDir: '/repo/.git', wtPath: wt,
+});
+
+test('a bead run in a worktree under the data dir can read and edit its worktree, and nothing else there', () => {
+  const data = dataWithWorktrees();
+  const wt = join(data, 'worktrees', 'mine');
+  const deny = denyRules(profileArgs(data, wt));
+  const variants = [...new Set([data, realpathSync(data)])];
+  for (const v of variants) {
+    const b = `//${v.slice(1)}`;
+    for (const tool of ['Read', 'Edit']) {
+      for (const r of [`${tool}(${b}/token)`, `${tool}(${b}/logs/**)`, `${tool}(${b}/worktrees/other/**)`]) {
+        assert.ok(deny.includes(r), `denied: ${r}`);
+      }
+      for (const r of [`${b}/**`, `${b}/worktrees`, `${b}/worktrees/**`, `${b}/worktrees/mine`, `${b}/worktrees/mine/**`]) {
+        assert.equal(deny.includes(`${tool}(${r})`), false, `not denied: ${tool}(${r})`);
+      }
+    }
+    assert.ok(deny.includes(`Edit(${b}/worktrees/mine/.git)`), 'worktree .git still protected');
+  }
+  assert.ok(deny.some((r) => r.startsWith('Edit(') && r.includes('/.git')), 'git protected');
+});
+
+test('a bead run outside the data dir keeps the whole data dir denied', () => {
+  const data = dataWithWorktrees();
+  const wt = join(tmpDir('cs-6mx-out-'), 'wt');
+  mkdirSync(wt);
+  const deny = denyRules(profileArgs(data, wt));
+  for (const v of new Set([data, realpathSync(data)])) {
+    assert.ok(deny.includes(`Read(//${v.slice(1)}/**)`));
+    assert.ok(deny.includes(`Edit(//${v.slice(1)}/**)`));
+  }
+});
+
+test('a bead run with no worktree keeps the whole data dir denied', () => {
+  const data = dataWithWorktrees();
+  const deny = denyRules({ projectPath: '/repo', dataDir: data, beadId: 'sp-1', wtPath: null });
+  for (const v of new Set([data, realpathSync(data)])) {
+    assert.ok(deny.includes(`Read(//${v.slice(1)}/**)`));
+    assert.ok(deny.includes(`Edit(//${v.slice(1)}/**)`));
+  }
+});
+
+test('the sandbox lets a bead run read its worktree under the data dir', () => {
+  const data = dataWithWorktrees();
+  const wt = join(data, 'worktrees', 'mine');
+  const s = runSettings({ permMode: 'auto', cwd: wt, projectPath: '/repo', commonDir: '/repo/.git', dataDir: data, beadId: 'sp-1', wtPath: wt });
+  const fs = s.sandbox.filesystem;
+  for (const v of new Set([data, realpathSync(data)])) {
+    assert.ok(fs.allowRead.includes(join(v, 'worktrees', 'mine')), 'worktree readable');
+    assert.ok(fs.allowRead.includes(join(v, 'run-git')));
+    assert.ok(fs.allowRead.includes(join(v, 'run-hooks')));
+    assert.ok(fs.denyRead.includes(v), 'data dir still denied');
+  }
+});
+
+test('a bead run is never given the data dir itself as its worktree', () => {
+  const data = dataWithWorktrees();
+  assert.throws(() => denyRules(profileArgs(data, data)));
+});
+
+test('the reviewer still cannot edit anything under the data dir', () => {
+  const data = dataWithWorktrees();
+  const wt = join(data, 'worktrees', 'mine');
+  const s = triageSettings({ cwd: wt, projectPath: '/repo', commonDir: '/repo/.git', dataDir: data });
+  for (const v of new Set([data, realpathSync(data)])) {
+    assert.ok(s.permissions.deny.includes(`Edit(//${v.slice(1)}/**)`));
+  }
+});
+
+// --- claude-scheduler-6mx part 2: git must write to the primary's common dir ---
+function projectWithGit() {
+  const pp = tmpDir('cs-6mx-pp-');
+  mkdirSync(join(pp, '.git'));
+  const wt = join(tmpDir('cs-6mx-wt-'), 'wt');
+  mkdirSync(wt);
+  return { pp, wt, common: join(pp, '.git'), data: tmpDir('cs-6mx-d-') };
+}
+const vars = (p) => [...new Set([p, realpathSync(p)])];
+
+test("a bead run's git can write to the common dir, but not to its config, hooks or worktree admin files", () => {
+  const { pp, wt, common, data } = projectWithGit();
+  const a = { projectPath: pp, dataDir: data, beadId: 'sp-1', cwd: wt, commonDir: common, wtPath: wt };
+  const deny = denyRules(a);
+  const s = runSettings({ permMode: 'auto', ...a });
+  const fs = s.sandbox.filesystem;
+  for (const v of vars(pp)) {
+    const b = `//${v.slice(1)}`;
+    assert.equal(deny.includes(`Edit(${b}/.git)`), false, 'no Edit .git');
+    assert.equal(deny.includes(`Edit(${b}/.git/**)`), false, 'no Edit .git/**');
+    assert.equal(fs.denyWrite.includes(join(v, '.git')), false, 'denyWrite lacks .git');
+    for (const p of ['config', 'config.worktree', 'hooks/**', 'worktrees/*/config.worktree', 'worktrees/*/commondir', 'worktrees/*/gitdir']) {
+      assert.ok(deny.includes(`Edit(${b}/.git/${p})`), `Edit ${p}`);
+    }
+    for (const p of ['config', 'hooks', 'config.worktree', 'worktrees/*/config.worktree', 'worktrees/*/commondir', 'worktrees/*/gitdir']) {
+      assert.ok(fs.denyWrite.includes(join(v, '.git', p)), `denyWrite ${p}`);
+    }
+  }
+  assert.ok(fs.allowWrite.includes(common), 'common dir writable');
+});
+
+test('a checkout whose .git is not the common dir keeps its .git protected', () => {
+  const { pp, wt, common, data } = projectWithGit();
+  const a = { projectPath: pp, dataDir: data, beadId: 'sp-1', cwd: wt, commonDir: common, wtPath: wt };
+  const deny = denyRules(a);
+  const fs = runSettings({ permMode: 'auto', ...a }).sandbox.filesystem;
+  for (const v of vars(wt)) {
+    assert.ok(deny.includes(`Edit(//${v.slice(1)}/.git)`), 'worktree .git Edit');
+    assert.ok(deny.includes(`Edit(//${v.slice(1)}/.git/**)`), 'worktree .git/** Edit');
+    assert.ok(fs.denyWrite.includes(join(v, '.git')), 'worktree .git denyWrite');
+  }
+  const none = denyRules({ ...a, commonDir: null });
+  for (const v of vars(pp)) {
+    assert.ok(none.includes(`Edit(//${v.slice(1)}/.git)`));
+    assert.ok(none.includes(`Edit(//${v.slice(1)}/.git/**)`));
+  }
+});
+
+test("the reviewer's deny list still covers the whole common dir", () => {
+  const { pp, wt, common, data } = projectWithGit();
+  const s = triageSettings({ cwd: wt, projectPath: pp, commonDir: common, dataDir: data });
+  for (const v of vars(pp)) {
+    assert.ok(s.permissions.deny.includes(`Edit(//${v.slice(1)}/.git)`));
+    assert.ok(s.permissions.deny.includes(`Edit(//${v.slice(1)}/.git/**)`));
+  }
+  assert.ok(s.sandbox.filesystem.denyWrite.includes(common), 'common dir in denyWrite');
 });

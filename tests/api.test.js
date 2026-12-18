@@ -1771,7 +1771,7 @@ test('DELETE clears the bead job rows it materialised rather than orphaning them
   // has: a git identity and common dir, and the hooks activation copied.
   const p = await bootWithProjects({
     worktrees: {
-      ensure: async (pr, { root, beadId }) => ({ path: join(root, `${pr.name}--${beadId}`), created: true }),
+      ensure: async (pr, { root, beadId }) => { const path = join(root, `${pr.name}--${beadId}`); mkdirSync(path, { recursive: true }); return { path, created: true }; },
       remove: async () => ({ removed: true }),
       identity: async () => ({ name: null, email: null, leakCheckEmail: null }),
       commonDir: async () => '/repo/.git',
@@ -2605,7 +2605,7 @@ function beadJobWithHandBack(db, project, { handBack = true, beadId = 'sp-1' } =
 }
 
 const d12Worktrees = {
-  ensure: async (pr, { root, beadId }) => ({ path: join(root, `${pr.name}--${beadId}`), created: true }),
+  ensure: async (pr, { root, beadId }) => { const path = join(root, `${pr.name}--${beadId}`); mkdirSync(path, { recursive: true }); return { path, created: true }; },
   remove: async () => ({ removed: true }),
   identity: async () => ({ name: null, email: null, leakCheckEmail: null }),
   commonDir: async () => '/repo/.git',
