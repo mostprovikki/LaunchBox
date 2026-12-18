@@ -2117,7 +2117,7 @@ export function createApp({
   app.get('/api/v2/inbox', async (req, res) => {
     if (!needBranches(res)) return;
     try {
-      res.json(await inboxItems(db, { branches, readyIdsFor: projects?.readyIdsFor }));
+      res.json(await inboxItems(db, { branches, readyIdsFor: projects?.readyIdsFor, strandedResolved: projects?.strandedResolved }));
     } catch (err) {
       res.status(500).json({ error: err?.message ?? String(err) });
     }

@@ -2422,3 +2422,53 @@ test('the guard block lifts on the next poll that starts a bead', async () => {
   assert.equal(r.started.length, 1, 'maxConcurrent 1: one starts, sp-2 waits for a slot');
   assert.equal(projects.workWaiting(), true, 'sp-2 is ready and nothing blocks the project now');
 });
+
+// --- stranded rows that bd has since resolved (claude-scheduler-pf3) ---------
+// Seen live 2026-12-18: two beads deferred in bd, still assigned to the scheduler
+// from a run that died, stayed in the Inbox as stranded for two months. A stranded
+// bead is never in `bd ready`, so the poller reads each one with `bd show`.
+async function strandedSetup(shown) {
+  let ready = ['sp-1'];
+  let show = ({ args }) => ({ stdout: readyRows(args[1]) });
+  const ctx = setup({
+    bdHandlers: {
+      ready: () => ({ stdout: readyRows(...ready) }),
+      show: (a) => show(a),
+      update: ({ args }) => ({ stdout: readyRows(args[1]) }),
+    },
+  });
+  const first = await ctx.projects.pollProject(ctx.project.id);
+  assert.equal(first.started.length, 1);
+  // The run dies holding the claim: recorded as stranded; the bead leaves bd ready.
+  updateRun(ctx.db, first.started[0].runId, { status: 'fail', beadOutcome: 'stranded', finishedAt: new Date().toISOString() });
+  ready = [];
+  show = shown;
+  return ctx;
+}
+const shownAs = (fields) => ({ args }) => ({ stdout: JSON.stringify([bdReadyRow({ id: args[1], ...fields })]) });
+
+test('a stranded bead that bd shows deferred is resolved after the next poll', async () => {
+  const { projects, project } = await strandedSetup(shownAs({ status: 'deferred', assignee: 'claude-scheduler' }));
+  assert.equal(projects.strandedResolved(project.id, 'sp-1'), false, 'not read yet');
+  await projects.pollProject(project.id);
+  assert.equal(projects.strandedResolved(project.id, 'sp-1'), true);
+});
+
+test('a stranded bead bd shows closed, or assigned to a person, is resolved; one still claimed by the scheduler is not', async () => {
+  for (const [fields, want] of [
+    [{ status: 'closed', assignee: 'launchbox-run' }, true],
+    [{ status: 'in_progress', assignee: 'jane-doe' }, true],
+    [{ status: 'in_progress', assignee: 'launchbox-run' }, false],
+    [{ status: 'in_progress', assignee: 'claude-scheduler' }, false],
+  ]) {
+    const { projects, project } = await strandedSetup(shownAs(fields));
+    await projects.pollProject(project.id);
+    assert.equal(projects.strandedResolved(project.id, 'sp-1'), want, JSON.stringify(fields));
+  }
+});
+
+test('a bd error reading a stranded bead keeps it listed', async () => {
+  const { projects, project } = await strandedSetup(() => ({ code: 1, stderr: 'database is locked' }));
+  await projects.pollProject(project.id);
+  assert.equal(projects.strandedResolved(project.id, 'sp-1'), false);
+});

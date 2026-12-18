@@ -369,3 +369,21 @@ test('a capped hand-back says so, with the time its cooldown ends', async (t) =>
   assert.equal(w.capped, true);
   assert.equal(w.until, until);
 });
+
+// claude-scheduler-pf3: a stranded row stays past the ready filter, but not once
+// the poller has read the bead as closed, deferred or no longer the scheduler's.
+test('w47: a stranded bead that bd shows resolved leaves the inbox', async (t) => {
+  const snap = {};
+  const resolved = new Set();
+  const { db, server, base } = await boot({ projects: {
+    ...readySnapshot(snap), strandedResolved: (pid, bid) => resolved.has(`${pid}|${bid}`),
+  } });
+  t.after(() => server.close());
+  const p = register(db, 'alpha', '/repo/alpha');
+  beadRun(db, beadJob(db, p, 'alpha-1'), { outcome: 'stranded' });
+  beadRun(db, beadJob(db, p, 'alpha-2'), { outcome: 'stranded' });
+  snap[p.id] = [];
+  resolved.add(`${p.id}|alpha-1`);
+  const r = await req(base(), '/api/v2/inbox');
+  assert.deepEqual(r.body.handedBack.map((h) => h.beadId), ['alpha-2']);
+});
