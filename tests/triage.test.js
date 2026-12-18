@@ -215,7 +215,7 @@ test('the reviewer\'s job carries no _beadId, uses the triage trigger, and its w
   } finally { w.cleanup(); }
 });
 
-test('a reviewer that moves a ref marks the project tampered and records full', async () => {
+test('a ref that moves during a review sends the branch to full review and does not mark the project tampered', async () => {
   const w = world();
   try {
     const p = w.settle();
@@ -226,7 +226,9 @@ test('a reviewer that moves a ref marks the project tampered and records full', 
     const row = latestTriage(w.db, w.project.id, w.branch);
     assert.equal(row.vote, 'full'); assert.equal(row.voteSource, 'fallback');
     assert.match(row.reasons.join(' '), /ref moved/);
-    assert.ok(getSetting(w.db, `refTampered:${w.project.id}`, ''));
+    // Owner, 2026-12-19: the reviewer has no tool that can move a ref, so the usual cause is the
+    // owner's own commit or merge on main. The branch goes to full review; merging stays open.
+    assert.equal(getSetting(w.db, `refTampered:${w.project.id}`, ''), '');
   } finally { w.cleanup(); }
 });
 
