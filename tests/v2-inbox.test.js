@@ -8,11 +8,11 @@ import { join } from 'node:path';
 import { tmpData, extensions, fakeSpawn } from './helpers.js';
 import { ensureDirs } from '../lib/paths.js';
 import { ensureToken } from '../lib/token.js';
-import { openDb, createJob, insertRun, updateRun, createProject } from '../lib/db.js';
+import { openDb, createJob, insertRun, updateRun, createProject, claimTriage, updateTriage } from '../lib/db.js';
 import { createRunner } from '../lib/runner.js';
 import { createScheduler } from '../lib/scheduler.js';
 import { parseBeadId } from '../lib/branches.js';
-import { latestBeadRun } from '../lib/inbox.js';
+import { latestBeadRun, inboxItems, MERGED_DAYS } from '../lib/inbox.js';
 import { createApp } from '../server.js';
 
 let currentToken = null;
@@ -386,4 +386,88 @@ test('w47: a stranded bead that bd shows resolved leaves the inbox', async (t) =
   resolved.add(`${p.id}|alpha-1`);
   const r = await req(base(), '/api/v2/inbox');
   assert.deepEqual(r.body.handedBack.map((h) => h.beadId), ['alpha-2']);
+});
+
+// ---- merge triage (phase 1: shadow votes recorded, nothing merges)
+const FULL = 'abc1234' + 'f'.repeat(33);
+const OLD = 'aaaaaaa' + '1'.repeat(33);
+const NEW = 'bbbbbbb' + '2'.repeat(33);
+function triageRow(db, p, branch, patch = {}, tipSha = FULL) {
+  const row = claimTriage(db, { projectId: p.id, branch, beadId: parseBeadId(branch), tipSha, mode: 'shadow' });
+  return updateTriage(db, row.id, { state: 'done', ...patch });
+}
+
+test('an auto-merged branch shows as a merged row with its undo command, and does not count', async (t) => {
+  const { db, server, base } = await boot();
+  t.after(() => server.close());
+  const p = register(db, 'alpha', '/repo/alpha');
+  triageRow(db, p, 'scheduler/alpha--alpha-1', {
+    outcome: 'auto-merged', vote: 'quick', voteSource: 'rules', reasons: ['small and green'],
+    oldHead: OLD, newHead: NEW, mergedAt: new Date().toISOString(),
+  });
+  const r = await req(base(), '/api/v2/inbox');
+  assert.equal(r.body.count, 0);
+  assert.equal(r.body.merged.length, 1);
+  const m = r.body.merged[0];
+  assert.equal(m.projectId, p.id);
+  assert.equal(m.projectName, 'alpha');
+  assert.equal(m.beadId, 'alpha-1');
+  assert.equal(m.branch, 'scheduler/alpha--alpha-1');
+  assert.equal(m.oldHead, OLD);
+  assert.equal(m.newHead, NEW);
+  assert.deepEqual(m.reasons, ['small and green']);
+  assert.equal(m.undo, `git revert --no-edit ${OLD}..${NEW}`);
+  console.log('MERGED ROW', JSON.stringify(m));
+});
+
+test('a quick vote marks the waiting row waitsForOk, with the reasons', async (t) => {
+  const { db, server, base } = await boot({ branches: fakeBranches({ '/repo/alpha': ['scheduler/alpha--alpha-1'] }) });
+  t.after(() => server.close());
+  const p = register(db, 'alpha', '/repo/alpha');
+  triageRow(db, p, 'scheduler/alpha--alpha-1', { outcome: 'waiting', vote: 'quick', voteSource: 'reviewer', reasons: ['needs a human ok'] });
+  const r = await req(base(), '/api/v2/inbox');
+  assert.equal(r.body.count, 1);
+  const tr = r.body.waiting[0].triage;
+  assert.equal(tr.waitsForOk, true);
+  assert.equal(tr.vote, 'quick');
+  assert.deepEqual(tr.reasons, ['needs a human ok']);
+  assert.deepEqual(tr.failedRules, []);
+  console.log('WAITING TRIAGE', JSON.stringify(tr));
+});
+
+test('a merged row drops off after 7 days', async (t) => {
+  const { db, server } = await boot();
+  t.after(() => server.close());
+  const p = register(db, 'alpha', '/repo/alpha');
+  const t0 = Date.parse('2026-12-01T00:00:00.000Z');
+  triageRow(db, p, 'scheduler/alpha--alpha-1', {
+    outcome: 'auto-merged', vote: 'quick', oldHead: OLD, newHead: NEW, mergedAt: new Date(t0).toISOString(),
+  });
+  assert.equal(MERGED_DAYS, 7);
+  const at = (days) => inboxItems(db, { now: () => t0 + days * 86400e3 });
+  assert.equal((await at(6.9)).merged.length, 1);
+  assert.equal((await at(7.1)).merged.length, 0);
+});
+
+test('a triage row for an older tip does not label the current tip', async (t) => {
+  const { db, server, base } = await boot({ branches: fakeBranches({ '/repo/alpha': ['scheduler/alpha--alpha-1'] }) });
+  t.after(() => server.close());
+  const p = register(db, 'alpha', '/repo/alpha');
+  triageRow(db, p, 'scheduler/alpha--alpha-1', { outcome: 'waiting', vote: 'quick' }, 'deadbee' + '0'.repeat(33));
+  const r = await req(base(), '/api/v2/inbox');
+  assert.equal(r.body.waiting[0].triage, null);
+});
+
+test('a shadow vote shows on the waiting row with its failed rules', async (t) => {
+  const { db, server, base } = await boot({ branches: fakeBranches({ '/repo/alpha': ['scheduler/alpha--alpha-1'] }) });
+  t.after(() => server.close());
+  const p = register(db, 'alpha', '/repo/alpha');
+  triageRow(db, p, 'scheduler/alpha--alpha-1', {
+    outcome: 'shadow', vote: 'full', voteSource: 'rules',
+    rules: [{ n: 1, id: 'size', ok: true, reason: 'fine' }, { n: 4, id: 'paths', ok: false, reason: 'touches server.js' }],
+  });
+  const tr = (await req(base(), '/api/v2/inbox')).body.waiting[0].triage;
+  assert.equal(tr.waitsForOk, false);
+  assert.equal(tr.outcome, 'shadow');
+  assert.deepEqual(tr.failedRules, [{ n: 4, reason: 'touches server.js' }]);
 });

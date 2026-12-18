@@ -32,7 +32,7 @@ import { tmpData, fakeSpawn, fakeBd, extensions } from './helpers.js';
 import { ensureDirs } from '../lib/paths.js';
 import { runHooksDir } from '../lib/run-profile.js';
 import { ensureToken } from '../lib/token.js';
-import { openDb, createProject, setSetting } from '../lib/db.js';
+import { openDb, createProject, setSetting, claimTriage, updateTriage } from '../lib/db.js';
 import { createBeads } from '../lib/beads.js';
 import { createProjects } from '../lib/projects.js';
 import { createRunner } from '../lib/runner.js';
@@ -513,4 +513,28 @@ test('merge refuses a branch that adds a GitHub workflow', async (t) => {
   assert.deepEqual(r.body.paths, ['.github/workflows/ci.yml']);
   assert.equal(approval.asked.length, 0, 'refused BEFORE approve()');
   assert.equal(mainCount(dir), 1, 'main untouched');
+});
+
+test('the branches route carries the latest triage for the current tip', async (t) => {
+  const dir = repo();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const { db, base, close } = await boot();
+  t.after(() => close());
+  const br = 'scheduler/the-repo--sp-1';
+  branchWithCommit(dir, br, 'b.txt', 'feat: the thing (sp-1)');
+  const p = register(db, dir);
+  const tip = g(dir, 'rev-parse', br).trim();
+  const row = claimTriage(db, { projectId: p.id, branch: br, beadId: 'sp-1', tipSha: tip, mode: 'shadow' });
+  updateTriage(db, row.id, { state: 'done', outcome: 'waiting', vote: 'quick', voteSource: 'reviewer', reasons: ['ok to look'] });
+  const r = await call(base(), 'GET', branchesPath(p.id));
+  assert.equal(r.body.branches[0].triage.waitsForOk, true);
+  assert.deepEqual(r.body.branches[0].triage.reasons, ['ok to look']);
+  // A newer tip is not labelled by the old row.
+  g(dir, 'checkout', '-q', br);
+  writeFileSync(join(dir, 'c.txt'), 'more\n');
+  g(dir, 'add', 'c.txt');
+  g(dir, 'commit', '-q', '-m', 'more');
+  g(dir, 'checkout', '-q', 'main');
+  const r2 = await call(base(), 'GET', branchesPath(p.id));
+  assert.equal(r2.body.branches[0].triage, null);
 });

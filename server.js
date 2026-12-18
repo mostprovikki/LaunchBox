@@ -36,7 +36,8 @@ import { createWorktrees } from './lib/worktree.js';
 import { createBranches } from './lib/branches.js';
 import { runHooksDir } from './lib/run-profile.js';
 import { noteVerdict } from './lib/triage-rules.js';
-import { inboxItems, recordHold, knownBead, latestBeadRun, HOLD_DAYS } from './lib/inbox.js';
+import { createTriage } from './lib/triage.js';
+import { inboxItems, recordHold, knownBead, latestBeadRun, HOLD_DAYS, triageForTip } from './lib/inbox.js';
 import {
   createProjects, parseProjectConfig, rejectedConfig, CONFIG_FILE, isRefTampered,
   DEFAULT_POLL_SEC as BEADS_DEFAULT_POLL_SEC, POLL_FLOOR_SEC as BEADS_POLL_FLOOR_SEC,
@@ -352,6 +353,15 @@ export const VISIT_GAP_MS = 30 * 60_000;
 export function nextVisit({ lastVisitAt, prevVisitAt }, nowMs) {
   const gapOpen = lastVisitAt && nowMs - Date.parse(lastVisitAt) > VISIT_GAP_MS;
   return { lastVisitAt: new Date(nowMs).toISOString(), prevVisitAt: gapOpen ? lastVisitAt : (prevVisitAt ?? null) };
+}
+
+// Merge triage, phase 1: a settled bead reaches the engine, and the engine's
+// events are logged. A triage reason is untrusted text, so it is only logged.
+export function wireTriage({ projects, triage, log = console }) {
+  projects.events.on('settled', (e) => triage.onSettled(e));
+  triage.events.on('voted', ({ branch, vote, outcome }) => log.log(`triage: ${branch} voted ${vote} → ${outcome}`));
+  triage.events.on('deferred', ({ branch, why }) => log.log(`triage: ${branch} waits (${why})`));
+  triage.events.on('error', ({ projectId, branch, message }) => log.error(`triage: ${branch ?? projectId} — ${message}`));
 }
 
 export function createApp({
@@ -2005,7 +2015,7 @@ export function createApp({
             .catch((err) => ({ ok: false, reason: err?.message ?? String(err) }));
           if (!leak.ok) leakBlocked = leak.reason || 'leak-check refused branch';
         }
-        out.push({ ...r, title, note, leakBlocked });
+        out.push({ ...r, title, note, leakBlocked, triage: triageForTip(db, project.id, r.branch, r.tipSha) });
       }
       res.json({ branches: out });
     } catch (err) {
@@ -2606,6 +2616,8 @@ export async function main() {
   const branches = createBranches();
   const projects = createProjects({ db, beads, runner, worktrees, pause, branches });
   projectsRef = projects;
+  const triage = createTriage({ db, beads, branches, runner, pause, intervalMs: projects.pollSec() * 1000 });
+  wireTriage({ projects, triage });
   projects.events.on('change', () => awake.refresh());
   // A daemon that swallows these is a daemon that polls silently and tells nobody
   // why nothing ran. Busy is logged as the routine event it is, not as a fault.
@@ -2657,6 +2669,7 @@ export async function main() {
     })
     .catch((err) => console.error(`beads: orphan recovery failed (${err?.message ?? err})`));
   projects.start();
+  triage.start();
 
   // Bursts (M4). Started after the poller, and `resume()` rather than a fresh
   // start: a burst that was active when the daemon stopped keeps its timetable, so
