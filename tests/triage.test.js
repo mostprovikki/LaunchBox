@@ -424,6 +424,25 @@ test('a branch that fails again on a new tip is reported again', async () => {
   } finally { w.cleanup(); }
 });
 
+test('a sweep lists a project\'s branches only when a ref has changed since the last full pass', async () => {
+  let lists = 0;
+  const w = world({ wrap: (b) => ({ ...b, list: (...a) => { lists++; return b.list(...a); } }) });
+  try {
+    const p = w.triage.sweep();
+    await waitFor(() => w.runner.starts.length === 1);
+    w.runner.finish('rv-1', 'ok', w.vote());
+    await p;
+    await w.triage.sweep(); // every listed branch has its row: this pass is remembered
+    lists = 0;
+    await w.triage.sweep();
+    await w.triage.sweep();
+    assert.equal(lists, 0, 'no ref moved: no listing');
+    branchWithCommit(w.dir, 'scheduler/other--sp-9', 'o.txt', 'feat: o (sp-9)');
+    await w.triage.sweep();
+    assert.ok(lists >= 1, 'a new branch is a ref change: listed again');
+  } finally { w.cleanup(); }
+});
+
 test('a bead that closes again on a new tip gets its own row', async () => {
   const w = world();
   try {
