@@ -66,12 +66,12 @@ function baseRuns() {
   ];
 }
 
-function mockFetch({ runs = baseRuns(), overview = { attention: { items: [{ id: 'run-timeout', kind: 'timeout', reason: { streak: 3 } }] } }, logText = '09:00:00 line one\n09:00:01 Error: permission denied\n', settings = { softGraceMs: 120_000 } } = {}) {
+function mockFetch({ jobs = [JOB_A, JOB_B], runs = baseRuns(), overview = { attention: { items: [{ id: 'run-timeout', kind: 'timeout', reason: { streak: 3 } }] } }, logText = '09:00:00 line one\n09:00:01 Error: permission denied\n', settings = { softGraceMs: 120_000 } } = {}) {
   return async (url, opts = {}) => {
     const u = String(url);
     const method = opts.method ?? 'GET';
     const json = (obj) => ({ ok: true, status: 200, text: async () => JSON.stringify(obj) });
-    if (u.startsWith('/api/jobs')) return json({ jobs: [JOB_A, JOB_B] });
+    if (u.startsWith('/api/jobs')) return json({ jobs });
     if (u.startsWith('/api/extensions')) return json({ extensions: [EXT_CLAUDE, EXT_COMMAND] });
     if (u.startsWith('/api/v2/overview')) return overview ? json(overview) : { ok: false, status: 404, text: async () => '{}' };
     if (/^\/api\/runs\/[^/]+\/log/.test(u)) return { ok: true, status: 200, text: async () => logText };
@@ -165,6 +165,24 @@ test('Resume in Terminal is enabled only when the run actually carries the requi
   const commandResume = failRow.querySelectorAll('.iconbtn')[0];
   assert.equal(commandResume.disabled, true, 'command job has no runActions -> resume stays disabled');
   assert.match(commandResume.getAttribute('data-tip'), /No Claude session to resume/);
+});
+
+test('a merge-triage reviewer run offers no Resume in Terminal (the server refuses it with triage-run)', async () => {
+  // Same field the server refuses on: job.params._kind === 'triage' (server.js, POST /api/runs/:id/actions/:actionId).
+  const JOB_T = { id: 'job-t', name: 'triage: sp-1', type: 'claude', timeoutMin: 20, enabled: false, params: { _kind: 'triage', permMode: 'default' } };
+  const runs = [
+    { id: 'run-t', jobId: 'job-t', status: 'running', trigger: 'manual', startedAt: new Date().toISOString(), meta: { sessionId: 'sess-review' }, logPath: '/tmp/run-t.log' },
+    ...baseRuns(),
+  ];
+  await mountRuns(mockFetch({ jobs: [JOB_A, JOB_B, JOB_T], runs }));
+  const rows = [...document.querySelectorAll('.row.runrow:not(.row--head)')];
+  const labels = (row) => [...row.querySelectorAll('.iconbtn')].map((b) => b.getAttribute('aria-label'));
+  const triageRow = rows.find((r) => r.textContent.includes('triage: sp-1'));
+  assert.ok(triageRow, 'the reviewer run is listed');
+  assert.ok(!labels(triageRow).includes('Resume in Terminal'), `no Resume on a reviewer run, got ${labels(triageRow)}`);
+  assert.equal(labels(triageRow).length, 2, 'Wind down and Stop now stay');
+  const ordinary = rows.find((r) => r.querySelector('.state--info') && !r.textContent.includes('triage: sp-1'));
+  assert.ok(labels(ordinary).includes('Resume in Terminal'), 'an ordinary claude run keeps Resume');
 });
 
 test('a burst-triggered ok run links to the C3-owned session route (#session?id=…), not shown for an ordinary scheduled ok run with the same sessionId', async () => {

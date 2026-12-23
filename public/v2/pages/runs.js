@@ -152,7 +152,10 @@ function buildActions(run, job, ext, jobName) {
   const resumeAction = ext?.runActions?.[0] ?? null;
   const resumeLabel = resumeAction?.label ?? 'Resume in Terminal';
   const hasResumeMeta = resumeAction && (!resumeAction.requiresRunMeta || run.meta?.[resumeAction.requiresRunMeta]);
-  if (hasResumeMeta) {
+  // A merge-triage reviewer run: the server refuses resume (409 triage-run), so the action is not offered.
+  if (job?.params?._kind === 'triage') {
+    // no Resume action
+  } else if (hasResumeMeta) {
     const btn = iconBtn({
       label: resumeLabel, svgHtml: ICON_RESUME, 'data-mutating': true,
     });
