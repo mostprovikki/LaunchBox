@@ -145,6 +145,18 @@ test('the project section saves the changed rules in one request and shows the s
   assert.equal(section().querySelector('input[name=maxFiles]').value, '20');
 });
 
+test('after a save the page shows how many files each always-review pattern matches, and flags zero', async () => {
+  const served = { ...TRIAGE, alwaysReview: ['db/**', 'dbb'], alwaysReviewMatches: [{ pattern: 'db/**', count: 4 }, { pattern: 'dbb', count: 0 }] };
+  await mount({ put: { 'PUT /api/v2/projects/p1/triage/settings': served } });
+  const ta = section().querySelector('textarea');
+  ta.value = 'db/**\ndbb';
+  ta.dispatchEvent(new window.Event('input', { bubbles: true }));
+  [...section().querySelectorAll('button')].find((b) => b.textContent === 'Save').click();
+  for (let i = 0; i < 6; i += 1) await settle();
+  const rows = [...section().querySelectorAll('[data-always-matches] li')].map((li) => li.textContent);
+  assert.deepEqual(rows, ['db/** matches 4 files', 'dbb matches no tracked file']);
+});
+
 test('a form being typed in survives the poll repaint', async () => {
   await mount();
   const ta = section().querySelector('textarea');

@@ -43,7 +43,7 @@ const state = {
   id: null, project: null, ready: null, jobs: [], runs: [], burst: null, meta: null, failed: false,
   pauseMode: 'off', waiting: null, waitingAt: 0,
   // Merge triage: `triage` is the server's last answer (null = not read), never a guess.
-  triage: null, triageError: false, triageOpen: false, triageDirty: false,
+  triage: null, triageError: false, triageOpen: false, triageDirty: false, triageMatches: null,
 };
 // True only while this page owns #v2-page. See render()'s guard.
 let mounted = false;
@@ -622,6 +622,7 @@ async function saveTriage(form) {
   try {
     const out = await api('PUT', `/api/v2/projects/${encodeURIComponent(state.id)}/triage/settings`, body);
     if (out?.mode) state.triage = out;
+    state.triageMatches = out?.alwaysReviewMatches ?? null;
     state.triageDirty = false;
     toast('Merge triage rules saved', 'ok');
   } catch (err) {
@@ -630,6 +631,15 @@ async function saveTriage(form) {
     return;
   }
   paint();
+}
+
+// What the last save matched, from the server: a pattern that matches nothing is a typo until shown otherwise.
+function triageMatchList() {
+  const m = state.triageMatches;
+  if (!m?.length) return el('span');
+  return el('ul', { class: 't-meta', 'data-always-matches': true, style: 'margin:6px 0 0;padding-left:18px;' }, m.map((r) =>
+    el('li', { style: r.count === 0 ? 'color:var(--warn, #b45309);' : '' },
+      r.count === 0 ? `${r.pattern} matches no tracked file` : `${r.pattern} matches ${r.count} ${r.count === 1 ? 'file' : 'files'}`)));
 }
 
 function triageForm(t) {
@@ -641,6 +651,7 @@ function triageForm(t) {
     field('Always review', [
       el('textarea', { name: 'alwaysReview', rows: '3', class: 'field field--mono', style: 'width:100%;', placeholder: 'one pattern per line, e.g. db' }, (t.alwaysReview ?? []).join('\n')),
       el('div', { class: 't-meta' }, 'One pattern per line. A name without a slash matches that file or folder anywhere (db, approval.js). A path is matched from the repo root (lib/auth). * stays inside one folder, ** crosses folders. Everything under a match is covered. Letter case is ignored.'),
+      triageMatchList(),
     ]),
     // Three equal columns that wrap to one on a narrow screen.
     el('div', { style: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:14px;' }, [
@@ -780,7 +791,7 @@ export default function project(params) {
   if (switching) {
     // A different project: drop the previous one's data rather than showing it
     // under the new name for one tick.
-    Object.assign(state, { triage: null, triageError: false, triageOpen: false, triageDirty: false, id, project: null, ready: null, jobs: [], runs: [], meta: null, failed: false, waiting: null, waitingAt: 0 });
+    Object.assign(state, { triage: null, triageMatches: null, triageError: false, triageOpen: false, triageDirty: false, id, project: null, ready: null, jobs: [], runs: [], meta: null, failed: false, waiting: null, waitingAt: 0 });
     if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
   }
 

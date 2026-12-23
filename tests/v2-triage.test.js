@@ -220,6 +220,31 @@ test('bad globs or caps are 400 before any prompt; a valid change asks Touch ID 
   assert.equal(getTriageSettings(db, p.id).maxFiles, 20);
 });
 
+test('saving always-review patterns answers how many tracked files each matches', async (t) => {
+  const files = new Set(['db/a.sql', 'db/b.sql', 'lib/auth/x.js', 'lib/auth/y.js', 'lib/auth/z.js', 'README.md']);
+  const { db, server, base } = await boot({ branches: { filesAt: async () => files } });
+  t.after(() => server.close());
+  const p = mk(db);
+  const r = await call(base(), 'PUT', sP(p.id), { alwaysReview: ['db', 'lib/auth/**', 'dbb'] });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body.alwaysReviewMatches, [
+    { pattern: 'db', count: 2 }, { pattern: 'lib/auth/**', count: 3 }, { pattern: 'dbb', count: 0 },
+  ]);
+  // The same answer when nothing changed, so the page can show it on a repeat save.
+  const again = await call(base(), 'PUT', sP(p.id), { alwaysReview: ['db', 'lib/auth/**', 'dbb'] });
+  assert.deepEqual(again.body.alwaysReviewMatches, r.body.alwaysReviewMatches);
+});
+
+test('a repository that cannot be read leaves the match counts out, and the save still works', async (t) => {
+  const { db, server, base } = await boot({ branches: { filesAt: async () => { throw new Error('no repo'); } } });
+  t.after(() => server.close());
+  const p = mk(db);
+  const r = await call(base(), 'PUT', sP(p.id), { alwaysReview: ['db'] });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body.alwaysReview, ['db']);
+  assert.equal(r.body.alwaysReviewMatches, null);
+});
+
 test('an unchanged mode or unchanged settings answer 200 with no prompt', async (t) => {
   const { db, server, base, approval } = await boot();
   t.after(() => server.close());

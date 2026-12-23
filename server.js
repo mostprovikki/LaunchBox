@@ -36,7 +36,7 @@ import { localiseGraphHtml } from './lib/beads-graph.js';
 import { createWorktrees } from './lib/worktree.js';
 import { createBranches } from './lib/branches.js';
 import { runHooksDir } from './lib/run-profile.js';
-import { noteVerdict, DEFAULT_CAPS, SHADOW_NEEDED } from './lib/triage-rules.js';
+import { noteVerdict, matchesAlways, DEFAULT_CAPS, SHADOW_NEEDED } from './lib/triage-rules.js';
 import { createTriage } from './lib/triage.js';
 import { inboxItems, recordHold, knownBead, latestBeadRun, HOLD_DAYS, triageForTip, triageView, beadTitles } from './lib/inbox.js';
 import {
@@ -2027,6 +2027,15 @@ export function createApp({
     }
     return false;
   };
+  // How many tracked files (the default branch's tree) each saved pattern matches, so a typo that
+  // matches nothing shows. Null when the repository cannot be read: the save does not depend on it.
+  const alwaysReviewMatches = async (project) => {
+    if (!branches?.filesAt) return null;
+    try {
+      const files = [...await branches.filesAt(project.path)];
+      return getTriageSettings(db, project.id).alwaysReview.map((pattern) => ({ pattern, count: files.filter((f) => matchesAlways(f, pattern)).length }));
+    } catch { return null; }
+  };
   const TRIAGE_MODELS = ['default', 'opus', 'sonnet', 'haiku'];
   const intIn = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
 
@@ -2086,7 +2095,7 @@ export function createApp({
     }
     const cur = getTriageSettings(db, project.id);
     const changed = Object.keys(patch).some((k) => JSON.stringify(patch[k]) !== JSON.stringify(cur[k]));
-    if (!changed) return res.json(triageBody(project));
+    if (!changed) return res.json({ ...triageBody(project), alwaysReviewMatches: await alwaysReviewMatches(project) });
     if (triageApprovalRefusal(res)) return;
     if (!await approve(req, res, {
       action: 'triage.settings',
@@ -2094,7 +2103,7 @@ export function createApp({
       grace: false,
     })) return;
     setTriageSettings(db, project.id, patch);
-    res.json(triageBody(project));
+    res.json({ ...triageBody(project), alwaysReviewMatches: await alwaysReviewMatches(project) });
   });
 
   app.get('/api/v2/projects/:id/triage/history', async (req, res) => {
