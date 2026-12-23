@@ -262,6 +262,22 @@ test('the switch turned off during the review means nothing merges', async () =>
   } finally { w.cleanup(); }
 });
 
+test('sweeps of a held or paused project say nothing: no deferred event per sweep', async () => {
+  const paused = { on: false, blocksSchedule() { return this.on; } };
+  const w = world({ pause: paused });
+  try {
+    const deferred = [];
+    w.triage.events.on('deferred', (e) => deferred.push(e));
+    setProjectHold(w.db, w.project.id, '2026-12-05T00:00:00.000Z');
+    for (let i = 0; i < 3; i++) await w.triage.sweep();
+    setProjectHold(w.db, w.project.id, null);
+    paused.on = true;
+    for (let i = 0; i < 3; i++) await w.triage.sweep();
+    assert.equal(deferred.length, 0);
+    assert.equal(w.runner.starts.length, 0);
+  } finally { w.cleanup(); }
+});
+
 test('a held project or a global pause starts no reviewer until it lifts', async () => {
   const paused = { on: false, blocksSchedule() { return this.on; } };
   const w = world({ pause: paused });
