@@ -393,6 +393,37 @@ test('an ineligible branch costs no worktree or leak check on a sweep', async ()
   } finally { w.cleanup(); }
 });
 
+test('a branch that fails before its row is claimed is reported once, not on every sweep', async () => {
+  const w = world({ wrap: (b) => ({ ...b, diffText: async () => { throw new Error('diff over the buffer'); } }) });
+  const errors = [];
+  w.triage.events.on('error', (e) => errors.push(e));
+  try {
+    await w.triage.sweep();
+    await w.triage.sweep();
+    await w.triage.sweep();
+    assert.equal(errors.length, 1, 'visible once, then quiet');
+    assert.equal(errors[0].branch, w.branch);
+    assert.match(errors[0].message, /diff over the buffer/);
+    assert.equal(listTriage(w.db, { projectId: w.project.id }).length, 0);
+  } finally { w.cleanup(); }
+});
+
+test('a branch that fails again on a new tip is reported again', async () => {
+  const w = world({ wrap: (b) => ({ ...b, diffText: async () => { throw new Error('diff over the buffer'); } }) });
+  const errors = [];
+  w.triage.events.on('error', (e) => errors.push(e));
+  try {
+    await w.triage.sweep();
+    g(w.dir, 'checkout', '-q', w.branch);
+    writeFileSync(join(w.dir, 'more.txt'), 'x\n'); g(w.dir, 'add', 'more.txt'); g(w.dir, 'commit', '-q', '-m', 'more');
+    g(w.dir, 'checkout', '-q', 'main');
+    w.closeRun(g(w.dir, 'rev-parse', w.branch).trim(), '2026-12-03T00:00:00.000Z');
+    await w.triage.sweep();
+    await w.triage.sweep();
+    assert.equal(errors.length, 2);
+  } finally { w.cleanup(); }
+});
+
 test('a bead that closes again on a new tip gets its own row', async () => {
   const w = world();
   try {
