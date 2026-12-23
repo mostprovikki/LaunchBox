@@ -175,7 +175,10 @@ async function onAction(act, btn) {
         ? `Not polled — ${r.reasons?.join(' · ') || 'nothing to do'}`
         : r.projectHeld === true
           ? `On hold — ${r.ready?.length ?? 0} ready, none started. ${r.reasons?.join(' · ') || ''}`.trim()
-          : `${r.ready?.length ?? 0} ready · started ${r.started?.length ?? 0}`, '', 8000);
+          : r.held === true
+            ? `Schedule paused — ${r.ready?.length ?? 0} ready, none started. ${r.reasons?.join(' · ') || ''}`.trim()
+            // A hold placed mid-poll (or any stop part-way) leaves its reason in `reasons`.
+            : `${r.ready?.length ?? 0} ready · started ${r.started?.length ?? 0}${r.reasons?.length ? ` — ${r.reasons.join(' · ')}` : ''}`, '', 8000);
     } else if (act === 'remove') {
       if (await removeProject(p)) { location.hash = '#projects'; return; }
     }

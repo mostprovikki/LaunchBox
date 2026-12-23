@@ -259,6 +259,34 @@ test('menu Poll now on a held project says it is on hold', async () => {
   assert.doesNotMatch(text, /started 0/);
 });
 
+// A global pause answers a poll 200 with `held: true` and a `paused` reason (lib/projects.js).
+test('menu Poll now during a global pause says the schedule is paused', async () => {
+  const reason = 'the schedule is paused (soft) — 1 ready bead left untouched';
+  await mount('mpollpaused', {
+    routes: { 'POST /api/projects/p1/poll': { ok: true, held: true, reasons: [reason], ready: [{ id: 'sp-1' }], started: [], warnings: [], refusal: null } },
+  });
+  more().click();
+  menu().querySelector('[data-act=poll]').click();
+  await settle(); await settle();
+  const text = document.querySelector('#v2-toasts [role=status]')?.textContent ?? '';
+  assert.match(text, /paused/i);
+  assert.doesNotMatch(text, /started 0/);
+});
+
+// A hold placed during a poll ends the loop with a reason in `reasons`; a plain poll has refusal null.
+test('menu Poll now with a hold placed mid-poll shows why the rest did not start', async () => {
+  const reason = 'stopped part-way: the project was put on hold with 2 ready bead(s) still to consider';
+  await mount('mpollmid', {
+    routes: { 'POST /api/projects/p1/poll': { ok: true, reasons: [reason], ready: [{ id: 'sp-1' }, { id: 'sp-2' }, { id: 'sp-3' }], started: [{ beadId: 'sp-1' }], skipped: [], warnings: [], refusal: null } },
+  });
+  more().click();
+  menu().querySelector('[data-act=poll]').click();
+  await settle(); await settle();
+  const text = document.querySelector('#v2-toasts [role=status]')?.textContent ?? '';
+  assert.match(text, /put on hold/i);
+  assert.match(text, /started 1/);
+});
+
 test('Remove project… keeps its confirm: declined sends nothing, confirmed DELETEs and returns to Projects', async () => {
   const { calls } = await mount('rm');
   window.confirm = () => false;
