@@ -638,7 +638,7 @@ function triageMatchList() {
   const m = state.triageMatches;
   if (!m?.length) return el('span');
   return el('ul', { class: 't-meta', 'data-always-matches': true, style: 'margin:6px 0 0;padding-left:18px;' }, m.map((r) =>
-    el('li', { style: r.count === 0 ? 'color:var(--warn, #b45309);' : '' },
+    el('li', { style: r.count === 0 ? 'color:var(--warn);' : '' },
       r.count === 0 ? `${r.pattern} matches no tracked file` : `${r.pattern} matches ${r.count} ${r.count === 1 ? 'file' : 'files'}`)));
 }
 
