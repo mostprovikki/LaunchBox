@@ -2104,11 +2104,16 @@ export function createApp({
     const limit = Number.isFinite(n) ? Math.min(100, Math.max(1, n)) : 20;
     const titleOf = beadTitles(db, new Map([[project.id, project.name]]));
     const rows = [];
-    for (const r of listTriage(db, { projectId: project.id, limit })) {
+    const triageRows = listTriage(db, { projectId: project.id, limit });
+    // One batch answer for every row; a branches object without it (a fake) is asked per row.
+    const mergedTips = branches?.mergedAmong
+      ? await branches.mergedAmong(project.path, triageRows.map((r) => r.tipSha)).catch(() => new Set())
+      : null;
+    for (const r of triageRows) {
       let ownerAction = 'waiting';
       if (r.outcome === 'auto-merged') ownerAction = 'auto-merged';
       else if (branches) {
-        if (await branches.isAncestor(project.path, r.tipSha).catch(() => false)) ownerAction = 'merged';
+        if (mergedTips ? mergedTips.has(r.tipSha) : await branches.isAncestor(project.path, r.tipSha).catch(() => false)) ownerAction = 'merged';
         else if (!await branches.tipOf(project.path, r.branch).then(() => true, () => false)) ownerAction = 'discarded';
       }
       rows.push({

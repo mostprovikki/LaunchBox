@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, execFile } from 'node:child_process';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { EventEmitter } from 'node:events';
@@ -312,4 +312,27 @@ test('history lists votes newest first with what the owner did', async (t) => {
   assert.equal((await call(base(), 'GET', hP(p.id, '?limit=0'))).body.rows.length, 1);
   assert.equal((await call(base(), 'GET', hP(p.id, '?limit=zzz'))).body.rows.length, 4);
   console.log('GET history body:', JSON.stringify({ rows: [r.body.rows[1]] }));
+});
+
+test('history asks git once for every row, not once per row', async (t) => {
+  const repo = mkdtempSync(join(tmpdir(), 'lb-triage-hist-n-'));
+  const g = (...a) => execFileSync('git', ['-C', repo, '-c', 'user.name=Jane Doe', '-c', 'user.email=jane@example.com', ...a], { encoding: 'utf8' }).trim();
+  g('init', '-q', '-b', 'main');
+  writeFileSync(join(repo, 'a.txt'), '1\n'); g('add', '.'); g('commit', '-q', '-m', 'init');
+  const tipMerged = g('rev-parse', 'HEAD');
+  const calls = [];
+  const counting = (cmd, args, opts, cb) => { calls.push(args.join(' ')); return execFile(cmd, args, opts, cb); };
+  const { db, server, base } = await boot({ branches: createBranches({ execFileFn: counting }) });
+  t.after(() => { server.close(); rmSync(repo, { recursive: true, force: true }); });
+  const p = mk(db, 'alpha', repo);
+  for (let i = 1; i <= 10; i++) {
+    const row = claimTriage(db, { projectId: p.id, branch: `scheduler/n${i}--bd-${i}`, beadId: `bd-${i}`, tipSha: tipMerged, mode: 'shadow' });
+    updateTriage(db, row.id, { state: 'done', vote: 'merge', voteSource: 'reviewer', outcome: 'waiting', reasons: [], rules: [] });
+  }
+  calls.length = 0;
+  const r = await call(base(), 'GET', hP(p.id));
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body.rows.map((x) => x.ownerAction), Array(10).fill('merged'));
+  assert.equal(calls.filter((c) => c.includes('merge-base')).length, 0, calls.join('\n'));
+  assert.ok(calls.length <= 4, `git calls for 10 rows: ${calls.length}`);
 });

@@ -384,6 +384,28 @@ test("diffText, filesAt and fileAt read the branch diff and the default branch's
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('mergedAmong answers for many tips in two git calls, matching isAncestor', async () => {
+  const dir = repo();
+  try {
+    const calls = [];
+    const counting = (cmd, args, opts, cb) => { calls.push(args.join(' ')); return execFile(cmd, args, opts, cb); };
+    const b = createBranches({ execFileFn: counting });
+    const onMain = g(dir, 'rev-parse', 'HEAD').trim();
+    branchWithCommit(dir, 'scheduler/p-1--sp-1', 'b.txt', 'feat: b');
+    const tip = g(dir, 'rev-parse', 'scheduler/p-1--sp-1').trim();
+    const gone = 'f'.repeat(40);
+    await b.isAncestor(dir, onMain); // resolves and caches the default branch
+    calls.length = 0;
+    const merged = await b.mergedAmong(dir, [onMain, tip, gone, tip]);
+    assert.deepEqual([...merged].sort(), [onMain]);
+    assert.ok(calls.length <= 2, `git calls: ${calls.length}`);
+    assert.equal(calls.filter((c) => c.includes('merge-base')).length, 0);
+    g(dir, 'merge', '-q', '--ff-only', 'scheduler/p-1--sp-1');
+    assert.deepEqual([...await b.mergedAmong(dir, [onMain, tip, gone])].sort(), [onMain, tip].sort());
+    assert.equal((await b.mergedAmong(dir, [])).size, 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('isAncestor is true only for a commit main already has', async () => {
   const dir = repo();
   try {
