@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { runHooksDir, installRunHooks } from '../lib/run-profile.js';
 import { EventEmitter } from 'node:events';
 import { tmpData, tmpDir, fakeBd, bdReadyRow } from './helpers.js';
-import { openDb, createProject as createProjectRow, getProject, updateProject, setProjectHold, listProjects, getLease, listJobs, acquireLease, getRunUsage, recordRunUsage, avgDeltaForJob, setSetting, getRun, insertRun, updateRun, findJobByBead, listRuns, BEAD_OUTCOMES } from '../lib/db.js';
+import { openDb, createProject as createProjectRow, getProject, updateProject, setProjectHold, listProjects, getLease, listLeases, listJobs, acquireLease, getRunUsage, recordRunUsage, avgDeltaForJob, setSetting, getRun, insertRun, updateRun, findJobByBead, listRuns, BEAD_OUTCOMES } from '../lib/db.js';
 import { createBeads } from '../lib/beads.js';
 import { createBranches } from '../lib/branches.js';
 import { branchFor } from '../lib/worktree.js';
@@ -2201,6 +2201,28 @@ test('a hold placed during a bead\'s claim stops that bead from starting', async
   assert.equal(r.started.length, 0);
   assert.equal(r.refusal.code, 'project-held');
   assert.equal(getLease(ctx.db, ctx.project.id, 'sp-1').state, 'released', 'the lease is released');
+});
+
+// claude-scheduler-dn2: slots were counted once per poll, so a retry-now landing
+// while a multi-slot poll was mid-loop could take a slot the poll still counted.
+test('a retry-now during a multi-slot poll cannot step past maxConcurrent', async () => {
+  let ctx;
+  let retry = null;
+  ctx = setup({
+    config: { ...CONFIG, maxConcurrent: 2 },
+    bdHandlers: {
+      ready: { stdout: readyRows('sp-1', 'sp-2', 'sp-3') },
+      show: ({ args }) => {
+        if (!retry) retry = ctx.projects.pollProject(ctx.project.id, { only: 'sp-3' });
+        return { stdout: readyRows(args[1]) };
+      },
+      update: ({ args }) => ({ stdout: readyRows(args[1]) }),
+    },
+  });
+  await ctx.projects.pollProject(ctx.project.id);
+  await retry;
+  assert.ok(ctx.runner.starts.length <= 2, `started ${ctx.runner.starts.length} with maxConcurrent 2`);
+  assert.ok(listLeases(ctx.db, { projectId: ctx.project.id, state: 'held' }).length <= 2);
 });
 
 test('a hold leaves a running bead running', async () => {
