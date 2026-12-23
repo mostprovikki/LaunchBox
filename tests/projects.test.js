@@ -2165,23 +2165,42 @@ test('a held project reads its ready beads but starts none', async () => {
   assert.equal(getLease(db, project.id, 'sp-1'), null, 'a hold must not consume the bead');
 });
 
+// The hold lands after the first bead has started, so only the loop's own
+// re-read can stop the second. (It used to land during the first bead's claim,
+// which let that bead start; the pre-launch re-read now stops it, see below.)
 test('a hold placed during a poll stops the beads not yet started', async () => {
-  let shows = 0;
   let ctx;
   ctx = setup({
     config: { ...CONFIG, maxConcurrent: 2 },
     bdHandlers: {
       ready: { stdout: readyRows('sp-1', 'sp-2') },
-      show: ({ args }) => {
-        if (++shows === 1) setProjectHold(ctx.db, ctx.project.id, new Date().toISOString());
-        return { stdout: readyRows(args[1]) };
-      },
+      show: ({ args }) => ({ stdout: readyRows(args[1]) }),
       update: ({ args }) => ({ stdout: readyRows(args[1]) }),
     },
   });
+  ctx.projects.events.once('started', () => setProjectHold(ctx.db, ctx.project.id, new Date().toISOString()));
   const r = await ctx.projects.pollProject(ctx.project.id);
   assert.equal(ctx.runner.starts.length, 1);
   assert.match(r.reasons.join(' '), /put on hold/);
+});
+
+test('a hold placed during a bead\'s claim stops that bead from starting', async () => {
+  let ctx;
+  ctx = setup({
+    bdHandlers: {
+      ready: { stdout: readyRows('sp-1') },
+      show: ({ args }) => ({ stdout: readyRows(args[1]) }),
+      update: ({ args }) => {
+        setProjectHold(ctx.db, ctx.project.id, new Date().toISOString());
+        return { stdout: readyRows(args[1]) };
+      },
+    },
+  });
+  const r = await ctx.projects.pollProject(ctx.project.id, { only: 'sp-1' });
+  assert.equal(ctx.runner.starts.length, 0);
+  assert.equal(r.started.length, 0);
+  assert.equal(r.refusal.code, 'project-held');
+  assert.equal(getLease(ctx.db, ctx.project.id, 'sp-1').state, 'released', 'the lease is released');
 });
 
 test('a hold leaves a running bead running', async () => {
