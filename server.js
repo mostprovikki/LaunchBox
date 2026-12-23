@@ -2118,12 +2118,19 @@ export function createApp({
     const mergedTips = branches?.mergedAmong
       ? await branches.mergedAmong(project.path, triageRows.map((r) => r.tipSha)).catch(() => new Set())
       : null;
+    // One for-each-ref answers "does this branch still exist" for every row; a fake without it, or a failure, asks per row.
+    // Asked only once a row is not merged, so an all-merged page costs nothing extra.
+    let live;
+    const liveSet = async () => {
+      if (live === undefined) live = branches?.liveBranches ? await branches.liveBranches(project.path).catch(() => null) : null;
+      return live;
+    };
     for (const r of triageRows) {
       let ownerAction = 'waiting';
       if (r.outcome === 'auto-merged') ownerAction = 'auto-merged';
       else if (branches) {
         if (mergedTips ? mergedTips.has(r.tipSha) : await branches.isAncestor(project.path, r.tipSha).catch(() => false)) ownerAction = 'merged';
-        else if (!await branches.tipOf(project.path, r.branch).then(() => true, () => false)) ownerAction = 'discarded';
+        else if (!((await liveSet())?.has(r.branch) ?? await branches.tipOf(project.path, r.branch).then(() => true, () => false))) ownerAction = 'discarded';
       }
       rows.push({
         ...triageView(r), branch: r.branch, beadId: r.beadId, title: titleOf(project.id, r.beadId),

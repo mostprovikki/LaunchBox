@@ -361,3 +361,38 @@ test('history asks git once for every row, not once per row', async (t) => {
   assert.equal(calls.filter((c) => c.includes('merge-base')).length, 0, calls.join('\n'));
   assert.ok(calls.length <= 4, `git calls for 10 rows: ${calls.length}`);
 });
+
+test('history asks git a fixed number of times for rows that are not merged, live or gone', async (t) => {
+  const repo = mkdtempSync(join(tmpdir(), 'lb-triage-hist-live-'));
+  const g = (...a) => execFileSync('git', ['-C', repo, '-c', 'user.name=Jane Doe', '-c', 'user.email=jane@example.com', ...a], { encoding: 'utf8' }).trim();
+  g('init', '-q', '-b', 'main');
+  writeFileSync(join(repo, 'a.txt'), '1\n'); g('add', '.'); g('commit', '-q', '-m', 'init');
+  const tipMerged = g('rev-parse', 'HEAD');
+  g('checkout', '-q', '-b', 'side');
+  writeFileSync(join(repo, 'b.txt'), '2\n'); g('add', '.'); g('commit', '-q', '-m', 'work');
+  const tipOpen = g('rev-parse', 'HEAD');
+  g('checkout', '-q', 'main');
+  for (let i = 1; i <= 6; i++) g('branch', `scheduler/live${i}--bd-${i}`, tipOpen);
+  const calls = [];
+  const counting = (cmd, args, opts, cb) => { calls.push(args.join(' ')); return execFile(cmd, args, opts, cb); };
+  const { db, server, base } = await boot({ branches: createBranches({ execFileFn: counting }) });
+  t.after(() => { server.close(); rmSync(repo, { recursive: true, force: true }); });
+  const p = mk(db, 'alpha', repo);
+  const want = [];
+  const add = (branch, tipSha, n, action) => {
+    const row = claimTriage(db, { projectId: p.id, branch, beadId: `bd-${n}`, tipSha, mode: 'shadow' });
+    updateTriage(db, row.id, { state: 'done', vote: 'merge', voteSource: 'reviewer', outcome: 'waiting', reasons: [], rules: [] });
+    want.push([branch, action]);
+  };
+  for (let i = 1; i <= 6; i++) add(`scheduler/live${i}--bd-${i}`, tipOpen, i, 'waiting');
+  for (let i = 7; i <= 12; i++) add(`scheduler/gone${i}--bd-${i}`, tipOpen, i, 'discarded');
+  add('scheduler/done13--bd-13', tipMerged, 13, 'merged');
+  await call(base(), 'GET', hP(p.id)); // the default branch is looked up once per repo and cached; count a warm request
+  calls.length = 0;
+  const r = await call(base(), 'GET', hP(p.id));
+  assert.equal(r.status, 200);
+  const byBranch = new Map(r.body.rows.map((x) => [x.branch, x.ownerAction]));
+  assert.equal(byBranch.size, want.length);
+  for (const [b, a] of want) assert.equal(byBranch.get(b), a, b);
+  assert.ok(calls.length <= 4, `git calls for ${want.length} rows: ${calls.length}\n${calls.join('\n')}`);
+});
