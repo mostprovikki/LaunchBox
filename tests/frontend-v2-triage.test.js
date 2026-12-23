@@ -157,6 +157,24 @@ test('after a save the page shows how many files each always-review pattern matc
   assert.deepEqual(rows, ['db/** matches 4 files', 'dbb matches no tracked file']);
 });
 
+test('editing the always-review patterns clears the counts of the last save', async () => {
+  const served = { ...TRIAGE, alwaysReview: ['db/**', 'dbb'], alwaysReviewMatches: [{ pattern: 'db/**', count: 4 }, { pattern: 'dbb', count: 0 }] };
+  await mount({ put: { 'PUT /api/v2/projects/p1/triage/settings': served } });
+  const ta = section().querySelector('textarea');
+  ta.value = 'db/**\ndbb';
+  ta.dispatchEvent(new window.Event('input', { bubbles: true }));
+  [...section().querySelectorAll('button')].find((b) => b.textContent === 'Save').click();
+  for (let i = 0; i < 6; i += 1) await settle();
+  assert.equal(section().querySelectorAll('[data-always-matches] li').length, 2);
+  const again = section().querySelector('textarea');
+  again.value = 'db/**\ndbb\ninfra';
+  again.dispatchEvent(new window.Event('input', { bubbles: true }));
+  assert.equal(section().querySelectorAll('[data-always-matches] li').length, 0, 'old counts left beside new patterns');
+  await pollTick();
+  for (let i = 0; i < 6; i += 1) await settle();
+  assert.equal(section().querySelectorAll('[data-always-matches] li').length, 0, 'a repaint brought them back');
+});
+
 test('a form being typed in survives the poll repaint', async () => {
   await mount();
   const ta = section().querySelector('textarea');

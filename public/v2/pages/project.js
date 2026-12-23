@@ -668,7 +668,11 @@ function triageForm(t) {
   // textarea content via el() children is a text node; set .value so the form
   // reports it as the field's value in every engine.
   form.elements.alwaysReview.value = (t.alwaysReview ?? []).join('\n');
-  form.addEventListener('input', () => { state.triageDirty = true; });
+  form.addEventListener('input', (e) => {
+    state.triageDirty = true;
+    // The last save's counts belong to the patterns it saved: drop them as soon as the patterns change.
+    if (e.target?.name === 'alwaysReview') { state.triageMatches = null; form.querySelector('[data-always-matches]')?.remove(); }
+  });
   form.addEventListener('submit', (e) => { e.preventDefault(); saveTriage(form); });
   return form;
 }
