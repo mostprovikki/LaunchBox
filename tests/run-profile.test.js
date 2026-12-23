@@ -200,9 +200,15 @@ test('a bead id that is not a plain token is refused before it reaches a rule', 
 // Review M5: more bd verbs in the backstop, in both the bare and the -C form.
 test('the bd backstop denies sql, delete, reopen and a status or label change on the run\'s bead', () => {
   const deny = runSettings({ permMode: 'auto', ...ctx, beadId: 'sp-1' }).permissions.deny;
-  for (const r of ['Bash(bd sql:*)', "Bash(bd -C '/repo' delete:*)", 'Bash(bd reopen:*)',
-    "Bash(bd -C '/repo' update sp-1 --status:*)", 'Bash(bd update sp-1 --add-label:*)']) {
+  for (const r of ['Bash(bd sql:*)', "Bash(bd -C '/repo' delete:*)", 'Bash(bd reopen:*)']) {
     assert.ok(deny.includes(r), `denies ${r}`);
+  }
+  // The flag rules are checked by what they refuse, not by their text: the text that was pinned
+  // here before (`... --status:*` after a `*`) never matched in the installed CLI.
+  const hit = (cmd) => deny.some((r) => r.startsWith('Bash(') && bashRuleMatches(r, cmd));
+  for (const cmd of ["bd -C '/repo' update sp-1 --status closed", "bd -C '/repo' update sp-1 --append-notes n --status closed",
+    'bd update sp-1 --add-label x', 'bd update sp-1 --append-notes n --add-label x']) {
+    assert.equal(hit(cmd), true, `refuses ${cmd}`);
   }
 });
 
@@ -259,19 +265,31 @@ test('denyRules blocks status, label, assignee, owner and claim flags even after
   const deny = denyRules({ projectPath: '/repo', dataDir: '/data', beadId: 'sp-1' });
   for (const b of ['bd', "bd -C '/repo'"]) {
     for (const f of ['--status', '--add-label', '--remove-label', '--set-labels', '--claim', '--assignee', '--owner']) {
-      assert.ok(deny.includes(`Bash(${b} update sp-1 ${f}:*)`), `blocks leading ${f} on ${b}`);
-      assert.ok(deny.includes(`Bash(${b} update sp-1 * ${f}:*)`), `blocks trailing ${f} on ${b}`);
+      assert.ok(deny.includes(`Bash(${b} update sp-1 ${f}*)`), `blocks leading ${f} on ${b}`);
+      assert.ok(deny.includes(`Bash(${b} update sp-1 * ${f}*)`), `blocks trailing ${f} on ${b}`);
+      const hit = (cmd) => deny.some((r) => r.startsWith('Bash(') && bashRuleMatches(r, cmd));
+      assert.equal(hit(`${b} update sp-1 ${f} x --append-notes n`), true, `refuses leading ${f} on ${b}`);
+      assert.equal(hit(`${b} update sp-1 --append-notes n ${f} x`), true, `refuses trailing ${f} on ${b}`);
+      assert.equal(hit(`${b} update sp-1 --append-notes n ${f}`), true, `refuses a last ${f} on ${b}`);
     }
   }
 });
 
-// A minimal model of how a `Bash(...)` rule matches a command: `X:*` is a prefix match and
-// `*` inside it matches any text. Only the shapes denyRules emits are handled.
+// How the installed CLI matches a Bash rule, from live probes on 2026-12-23 (claude 2.1.357, the
+// bead-run flags, harmless echo commands):
+//   Bash(X:*)  with no * inside X: the command starts with X.            (curl:* refused `curl --version`)
+//   Bash(X:*)  with a * inside X:  NEVER matches.                         (`echo bb * --t2:*` let `echo bb x --t2 y` through)
+//   Bash(P)    with * anywhere:    a whole-command glob, * is any text.   (`echo hh * --t8*` refused `--t8 y`, `--t8=y` and a last `--t8`)
 function bashRuleMatches(rule, cmd) {
-  const m = /^Bash\((.*):\*\)$/.exec(rule);
-  assert.ok(m, `not a prefix rule: ${rule}`);
-  const re = new RegExp(`^${m[1].replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}`, 's');
-  return re.test(cmd);
+  const m = /^Bash\((.*)\)$/s.exec(rule);
+  assert.ok(m, `not a Bash rule: ${rule}`);
+  const pat = m[1];
+  if (pat.endsWith(':*')) {
+    const prefix = pat.slice(0, -2);
+    return prefix.includes('*') ? false : cmd.startsWith(prefix);
+  }
+  const esc = (t) => t.replace(/[.+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`^${pat.split('*').map(esc).join('.*')}$`, 's').test(cmd);
 }
 const runDeny = () => denyRules({ projectPath: '/repo', dataDir: '/data', beadId: 'sp-1' });
 const refused = (cmd) => runDeny().some((r) => r.startsWith('Bash(') && bashRuleMatches(r, cmd));
