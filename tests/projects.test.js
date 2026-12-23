@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { runHooksDir, installRunHooks } from '../lib/run-profile.js';
 import { EventEmitter } from 'node:events';
 import { tmpData, tmpDir, fakeBd, bdReadyRow } from './helpers.js';
+import { latestBeadRun } from '../lib/inbox.js';
 import { openDb, createProject as createProjectRow, getProject, updateProject, setProjectHold, listProjects, getLease, listLeases, listJobs, acquireLease, getRunUsage, recordRunUsage, avgDeltaForJob, setSetting, getRun, insertRun, updateRun, findJobByBead, listRuns, BEAD_OUTCOMES } from '../lib/db.js';
 import { createBeads } from '../lib/beads.js';
 import { createBranches } from '../lib/branches.js';
@@ -2223,6 +2224,17 @@ test('a retry-now during a multi-slot poll cannot step past maxConcurrent', asyn
   await retry;
   assert.ok(ctx.runner.starts.length <= 2, `started ${ctx.runner.starts.length} with maxConcurrent 2`);
   assert.ok(listLeases(ctx.db, { projectId: ctx.project.id, state: 'held' }).length <= 2);
+});
+
+// claude-scheduler-dn2 (item 4): a spawn that fails outright leaves a 'fail' run
+// with no outcome (lib/runner.js finish). The hand-back must record one, or the
+// Inbox's latest-run read sees an outcome-less row and the bead drops out.
+test('a run that ends immediately is recorded as handed back, so the Inbox still sees it', async () => {
+  const ctx = onlySetup(['sp-1'], { runnerOpts: { status: 'fail' } });
+  const r = await ctx.projects.pollProject(ctx.project.id, { only: 'sp-1' });
+  assert.equal(r.started.length, 0);
+  assert.equal(r.refusal.code, 'refused');
+  assert.equal(latestBeadRun(ctx.db, ctx.project.id, 'sp-1').beadOutcome, 'handed-back');
 });
 
 test('a hold leaves a running bead running', async () => {
