@@ -265,6 +265,77 @@ test('denyRules blocks status, label, assignee, owner and claim flags even after
   }
 });
 
+// A minimal model of how a `Bash(...)` rule matches a command: `X:*` is a prefix match and
+// `*` inside it matches any text. Only the shapes denyRules emits are handled.
+function bashRuleMatches(rule, cmd) {
+  const m = /^Bash\((.*):\*\)$/.exec(rule);
+  assert.ok(m, `not a prefix rule: ${rule}`);
+  const re = new RegExp(`^${m[1].replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}`, 's');
+  return re.test(cmd);
+}
+const runDeny = () => denyRules({ projectPath: '/repo', dataDir: '/data', beadId: 'sp-1' });
+const refused = (cmd) => runDeny().some((r) => r.startsWith('Bash(') && bashRuleMatches(r, cmd));
+const note = (tail) => `bd -C '/repo' update sp-1 --append-notes "ok" ${tail}`;
+
+test('a bead run cannot rewrite its bead\'s title, description, acceptance or design', () => {
+  for (const f of ['--title', '--description', '--acceptance', '--design', '--design-file', '--body-file', '--stdin', '--notes', '--spec-id', '--metadata', '--set-metadata', '--external-ref']) {
+    assert.equal(refused(note(`${f} x`)), true, `${f} after --append-notes is refused`);
+    assert.equal(refused(note(`${f}=x`)), true, `${f}=x after --append-notes is refused`);
+    assert.equal(refused(`bd update sp-1 ${f} x --append-notes y`), true, `${f} before --append-notes is refused (plain bd)`);
+  }
+});
+
+test('the short forms of status, assignee, description, type and priority are denied too', () => {
+  for (const f of ['-s', '-a', '-d', '-t', '-p', '-e']) {
+    assert.equal(refused(note(`${f} x`)), true, `${f} x refused`);
+    assert.equal(refused(note(`${f}=x`)), true, `${f}=x refused`);
+    assert.equal(refused(note(`${f}closed`)), true, `glued ${f}closed refused`);
+    assert.equal(refused(`bd -C '/repo' update sp-1 ${f} x --append-notes y`), true, `${f} before the note refused`);
+  }
+});
+
+test('a run cannot redirect bd to another database or directory, or change the actor', () => {
+  for (const f of ['--db', '-C', '--directory', '--global', '--actor', '--dolt-auto-commit', '--sandbox']) {
+    assert.equal(refused(note(`${f} /elsewhere`)), true, `${f} refused`);
+    assert.equal(refused(note(`${f}=/elsewhere`)), true, `${f}=... refused`);
+  }
+});
+
+test('every flag of bd update except the allowed ones is on the deny list', () => {
+  // Copied from `bd update --help`, bd 1.1.0 (local and global flags).
+  const help = [
+    '--acceptance', '--add-label', '--allow-empty-description', '--append-notes', '-a', '--assignee', '--await-id',
+    '--body-file', '--claim', '--defer', '-d', '--description', '--design', '--design-file', '--due', '--ephemeral',
+    '-e', '--estimate', '--external-ref', '-h', '--help', '--history', '--metadata', '--no-history', '--notes', '--parent',
+    '--persistent', '-p', '--priority', '--remove-label', '--session', '--set-labels', '--set-metadata', '--spec-id',
+    '-s', '--status', '--stdin', '--title', '-t', '--type', '--unset-metadata',
+    '--actor', '--db', '-C', '--directory', '--dolt-auto-commit', '--global', '--ignore-schema-skew', '--json',
+    '--profile', '-q', '--quiet', '--readonly', '--sandbox', '-v', '--verbose',
+  ];
+  const allowed = new Set(['--append-notes', '-h', '--help', '--ignore-schema-skew', '--json', '--profile', '-q', '--quiet', '--readonly', '-v', '--verbose']);
+  for (const f of help) {
+    assert.equal(refused(note(`${f} x`)), !allowed.has(f), `${f}: ${allowed.has(f) ? 'allowed' : 'denied'}`);
+  }
+  // Live check against the installed bd, when there is one.
+  let live = null;
+  try { live = execFileSync('bd', ['update', '--help'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 15_000 }); } catch { /* no bd here */ }
+  if (live) {
+    const flags = [...live.matchAll(/^\s+(?:(-\w), )?(--[\w-]+)/gm)].flatMap((m) => [m[1], m[2]].filter(Boolean));
+    assert.ok(flags.length > 30, 'parsed the live help');
+    for (const f of flags) {
+      assert.equal(refused(note(`${f} x`)), !allowed.has(f), `live bd flag ${f}: ${allowed.has(f) ? 'allowed' : 'denied'}`);
+    }
+  }
+});
+
+test('an ordinary note is still allowed', () => {
+  assert.equal(refused(`bd -C '/repo' update sp-1 --append-notes "run: gates passed — branch scheduler/x"`), false);
+  assert.equal(refused(`bd -C '/repo' update sp-1 --append-notes "retry after re-run; ran the --dry-run build and a one-off -x probe" --json`), false);
+  assert.equal(refused(`bd -C '/repo' update sp-1 --append-notes "gates passed" -q`), false);
+  // Known cost: a note with a word that starts with a denied short flag is refused.
+  assert.equal(refused(`bd -C '/repo' update sp-1 --append-notes "ran mkdir -p out"`), true);
+});
+
 test('denyRules and runSettings refuse parentheses and newlines in paths', () => {
   for (const bad of ['/repo(1)', '/repo)1', '/repo\n/x', '/repo\r/x', 'relative/path']) {
     for (const field of ['projectPath', 'cwd', 'commonDir', 'dataDir', 'wtPath']) {
