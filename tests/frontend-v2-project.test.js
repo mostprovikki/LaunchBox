@@ -244,6 +244,21 @@ test('menu Poll now posts a poll', async () => {
   assert.ok(calls.some((c) => c.method === 'POST' && c.path === '/api/projects/p1/poll'));
 });
 
+// A held project answers a poll 200 with projectHeld and no `skipped` (lib/projects.js).
+test('menu Poll now on a held project says it is on hold', async () => {
+  const reason = 'on hold since 2026-12-18T10:00:00.000Z — 1 ready bead(s) left untouched';
+  const { calls } = await mount('mpollheld', {
+    routes: { 'POST /api/projects/p1/poll': { ok: true, projectHeld: true, reasons: [reason], ready: [{ id: 'sp-1' }], started: [], warnings: [], refusal: null } },
+  });
+  more().click();
+  menu().querySelector('[data-act=poll]').click();
+  await settle(); await settle();
+  assert.ok(calls.some((c) => c.method === 'POST' && c.path === '/api/projects/p1/poll'));
+  const text = document.querySelector('#v2-toasts [role=status]')?.textContent ?? '';
+  assert.match(text, /on hold/i);
+  assert.doesNotMatch(text, /started 0/);
+});
+
 test('Remove project… keeps its confirm: declined sends nothing, confirmed DELETEs and returns to Projects', async () => {
   const { calls } = await mount('rm');
   window.confirm = () => false;

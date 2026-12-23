@@ -173,7 +173,9 @@ async function onAction(act, btn) {
       const r = await api('POST', `/api/projects/${p.id}/poll`);
       toast(r.skipped === true
         ? `Not polled — ${r.reasons?.join(' · ') || 'nothing to do'}`
-        : `${r.ready?.length ?? 0} ready · started ${r.started?.length ?? 0}`, '', 8000);
+        : r.projectHeld === true
+          ? `On hold — ${r.ready?.length ?? 0} ready, none started. ${r.reasons?.join(' · ') || ''}`.trim()
+          : `${r.ready?.length ?? 0} ready · started ${r.started?.length ?? 0}`, '', 8000);
     } else if (act === 'remove') {
       if (await removeProject(p)) { location.hash = '#projects'; return; }
     }
