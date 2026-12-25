@@ -9,12 +9,13 @@
 //    stranded and unavailable states.
 //  - source-level gates pinning the five mockup claims this bead established
 //    it cannot truthfully render.
-import test from 'node:test';
+import test, { beforeEach, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join, dirname } from 'node:path';
 import { JSDOM } from 'jsdom';
+import { waitFor } from './helpers.js';
 import {
   fmtWhen, relAgo, fmtDur, fmtCount, fmtBytes, modelShortName, modelMix, modelText,
   modelTextCompact, turnCount, sessionTitle, shortId, isFromJob, jobTag,
@@ -314,14 +315,29 @@ const SESSION = {
   runs: [{ runId: 'r1', jobId: 'j1', jobName: 'bead wb-142', status: 'ok' }],
 };
 
+// One tick: for a click that renders synchronously, or to show that nothing was sent.
 const settle = () => new Promise((r) => setTimeout(r, 0));
+
+// Wait for the thing the test is about to assert, and say what never came.
+async function until(cond, what) {
+  assert.ok(await waitFor(cond, 5000, 5),
+    `timed out waiting for ${what}; the page shows: ${document.querySelector('#v2-page').textContent.slice(0, 300)}`);
+}
+const shows = (re) => until(() => re.test(document.querySelector('#v2-page').textContent), `the text ${re}`);
+
+// sessions.js re-reads the list every 8s, and each test imports its own copy, so
+// a real poll outlives its test. Once the file ran longer than 8s (a busy
+// machine), an old poll painted the Sessions list over a later test's page.
+// On a mocked clock no poll fires unless a test ticks it.
+beforeEach(() => mock.timers.enable({ apis: ['setInterval'] }));
+afterEach(() => mock.timers.reset());
 
 test('jsdom: the sessions list renders a card per session with its facts', async () => {
   mountDom();
   mockFetch({ '/api/sessions': { sessions: [SESSION], hidden: 3 } });
   const { default: sessions } = await import(`../public/v2/pages/sessions.js?list=${Date.now()}`);
   sessions(new URLSearchParams());
-  await settle(); await settle();
+  await shows(/Fix rounding on multi-currency credit notes/);
 
   const page = document.querySelector('#v2-page');
   assert.match(page.textContent, /Fix rounding on multi-currency credit notes/);
@@ -339,7 +355,7 @@ test('jsdom: REVIEW #4 — the first Delete click sends nothing and states the c
   const calls = mockFetch({ '/api/sessions': { sessions: [SESSION], hidden: 0 } });
   const { default: sessions } = await import(`../public/v2/pages/sessions.js?arm=${Date.now()}`);
   sessions(new URLSearchParams());
-  await settle(); await settle();
+  await shows(/Fix rounding on multi-currency credit notes/);
 
   calls.length = 0;
   document.querySelector('[data-act=delete]').click();
@@ -362,7 +378,7 @@ test('jsdom: Cancel disarms without sending anything; only the second click dele
   });
   const { default: sessions } = await import(`../public/v2/pages/sessions.js?confirm=${Date.now()}`);
   sessions(new URLSearchParams());
-  await settle(); await settle();
+  await shows(/Fix rounding on multi-currency credit notes/);
 
   document.querySelector('[data-act=delete]').click();
   await settle();
@@ -375,7 +391,7 @@ test('jsdom: Cancel disarms without sending anything; only the second click dele
   document.querySelector('[data-act=delete]').click();
   await settle();
   document.querySelector('[data-act=delete-confirm]').click();
-  await settle(); await settle();
+  await until(() => calls.some((c) => c.method === 'DELETE'), 'the DELETE request');
   assert.ok(calls.some((c) => c.method === 'DELETE' && c.path === `/api/sessions/${SESSION.id}`),
     'the second click is the one that deletes');
 });
@@ -386,7 +402,7 @@ test('jsdom: arming one row disarms any other, so only one destructive control i
   mockFetch({ '/api/sessions': { sessions: [SESSION, second], hidden: 0 } });
   const { default: sessions } = await import(`../public/v2/pages/sessions.js?one=${Date.now()}`);
   sessions(new URLSearchParams());
-  await settle(); await settle();
+  await shows(/Fix rounding on multi-currency credit notes/);
 
   document.querySelectorAll('[data-act=delete]')[0].click();
   await settle();
@@ -400,7 +416,7 @@ test('jsdom: the 501 "no sessions index" state is not reported as a transient fa
   mockFetch({ '/api/sessions': 501 });
   const { default: sessions } = await import(`../public/v2/pages/sessions.js?501=${Date.now()}`);
   sessions(new URLSearchParams());
-  await settle(); await settle();
+  await shows(/sessions index is not running/);
 
   const page = document.querySelector('#v2-page');
   assert.match(page.textContent, /sessions index is not running/);
@@ -413,7 +429,7 @@ test('jsdom: a first load that fails explains itself and offers a retry', async 
   global.fetch = async () => { throw new TypeError('refused'); };
   const { default: sessions } = await import(`../public/v2/pages/sessions.js?down=${Date.now()}`);
   sessions(new URLSearchParams());
-  await settle(); await settle();
+  await shows(/Could not read your sessions/);
 
   const page = document.querySelector('#v2-page');
   assert.match(page.textContent, /Could not read your sessions/);
@@ -426,7 +442,7 @@ test('jsdom: the empty state does not name a directory the API never reported', 
   mockFetch({ '/api/sessions': { sessions: [], hidden: 0 } });
   const { default: sessions } = await import(`../public/v2/pages/sessions.js?empty=${Date.now()}`);
   sessions(new URLSearchParams());
-  await settle(); await settle();
+  await shows(/No Claude Code sessions on this machine/);
 
   const page = document.querySelector('#v2-page');
   assert.match(page.textContent, /No Claude Code sessions on this machine/);
@@ -473,7 +489,7 @@ test('jsdom: the transcript renders messages, collapses lookups and opens change
   mockFetch(transcriptRoutes());
   const { default: session } = await import(`../public/v2/pages/session.js?t=${Date.now()}`);
   session(new URLSearchParams(`id=${SESSION.id}`));
-  await settle(); await settle(); await settle();
+  await shows(/not a live tail/);
 
   const page = document.querySelector('#v2-page');
   const blocks = [...page.querySelectorAll('.tooluse')];
@@ -498,7 +514,7 @@ test('jsdom: a collapsed tool block opens on click and on Enter', async () => {
   mockFetch(transcriptRoutes());
   const { default: session } = await import(`../public/v2/pages/session.js?toggle=${Date.now()}`);
   session(new URLSearchParams(`id=${SESSION.id}`));
-  await settle(); await settle(); await settle();
+  await shows(/not a live tail/);
 
   const grep = document.querySelector('.tooluse');
   const detail = grep.nextElementSibling;
@@ -517,7 +533,7 @@ test('jsdom: the outcome fact states the marker was seen, never what the schedul
   mockFetch(transcriptRoutes());
   const { default: session } = await import(`../public/v2/pages/session.js?marker=${Date.now()}`);
   session(new URLSearchParams(`id=${SESSION.id}`));
-  await settle(); await settle(); await settle();
+  await shows(/not a live tail/);
 
   const page = document.querySelector('#v2-page');
   assert.match(page.textContent, /TASK-COMPLETE/);
@@ -560,7 +576,8 @@ test('jsdom: pasted images render in the user bubble, fetched with the token; a 
 
   const { default: session } = await import(`../public/v2/pages/session.js?img=${Date.now()}`);
   session(new URLSearchParams(`id=${SESSION.id}`));
-  for (let k = 0; k < 8; k++) await settle();
+  await until(() => document.querySelectorAll('#v2-page .msg--user img').length === 2
+    && /Image 2 of 2 is not available/.test(document.querySelector('#v2-page').textContent), 'two images and one failed-image label');
 
   const users = [...document.querySelectorAll('#v2-page .msg--user')];
   assert.equal(users.length, 2);
@@ -587,7 +604,7 @@ test('jsdom: a transcript whose file cannot be read still shows the indexed summ
   mockFetch(transcriptRoutes({ [`/api/sessions/${SESSION.id}/conversation`]: 404 }));
   const { default: session } = await import(`../public/v2/pages/session.js?noconvo=${Date.now()}`);
   session(new URLSearchParams(`id=${SESSION.id}`));
-  await settle(); await settle(); await settle();
+  await shows(/transcript file could not be read/);
 
   const page = document.querySelector('#v2-page');
   assert.match(page.textContent, /transcript file could not be read/);
@@ -603,7 +620,7 @@ test('jsdom: transcript text containing markup renders as characters, not as HTM
   }));
   const { default: session } = await import(`../public/v2/pages/session.js?xss=${Date.now()}`);
   session(new URLSearchParams(`id=${SESSION.id}`));
-  await settle(); await settle(); await settle();
+  await shows(/not a live tail/);
 
   const body = document.querySelector('.msg__body');
   assert.equal(body.querySelectorAll('img, b').length, 0, 'agent-authored text must not become elements');
@@ -615,7 +632,7 @@ test('jsdom: the transcript delete also arms before it sends', async () => {
   const calls = mockFetch(transcriptRoutes({ [`DELETE /api/sessions/${SESSION.id}`]: { ok: true } }));
   const { default: session } = await import(`../public/v2/pages/session.js?del=${Date.now()}`);
   session(new URLSearchParams(`id=${SESSION.id}`));
-  await settle(); await settle(); await settle();
+  await shows(/not a live tail/);
 
   calls.length = 0;
   document.querySelector('[data-act=delete]').click();
@@ -624,7 +641,7 @@ test('jsdom: the transcript delete also arms before it sends', async () => {
   assert.match(document.querySelector('#v2-page').textContent, /Nothing has been deleted yet/);
 
   document.querySelector('[data-act=delete-confirm]').click();
-  await settle(); await settle();
+  await until(() => calls.some((c) => c.method === 'DELETE'), 'the DELETE request');
   assert.ok(calls.some((c) => c.method === 'DELETE'));
 });
 
@@ -633,7 +650,7 @@ test('jsdom: a missing transcript says so instead of rendering an empty shell', 
   mockFetch({ [`/api/sessions/${SESSION.id}`]: 404 });
   const { default: session } = await import(`../public/v2/pages/session.js?gone=${Date.now()}`);
   session(new URLSearchParams(`id=${SESSION.id}`));
-  await settle(); await settle();
+  await shows(/no longer exists/);
 
   const page = document.querySelector('#v2-page');
   assert.match(page.textContent, /no longer exists/);
