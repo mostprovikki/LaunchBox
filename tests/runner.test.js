@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
-import { tmpData, validJob, fakeSpawn, sleep, extensions } from './helpers.js';
+import { tmpData, validJob, fakeSpawn, sleep, waitFor, extensions } from './helpers.js';
 import { ensureDirs } from '../lib/paths.js';
 import { openDb, createJob, getRun, listRuns, setSetting, getRunUsage, avgDeltaForJob } from '../lib/db.js';
 import { createRunner } from '../lib/runner.js';
@@ -34,6 +34,19 @@ function fakeUsage(before, after = before) {
 
 const INIT = JSON.stringify({ type: 'system', subtype: 'init', session_id: 'sess-9', model: 'm', cwd: '/tmp' });
 const RESULT = JSON.stringify({ type: 'result', subtype: 'success', result: 'done!', num_turns: 2 });
+
+// The log is a write stream: a run is recorded a few milliseconds before its log
+// file is open, let alone complete, and that is deliberate (see settle() in
+// lib/runner.js). So wait for the text a test asserts, never a fixed time.
+async function logWith(path, ...texts) {
+  let log = null;
+  const ready = await waitFor(() => {
+    try { log = readFileSync(path, 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+    return log !== null && texts.every((t) => log.includes(t));
+  }, 5000, 5);
+  assert.ok(ready, `timed out waiting for ${JSON.stringify(texts)} in the log; it holds: ${JSON.stringify(log?.slice(0, 300) ?? 'no file')}`);
+  return log;
+}
 
 test('shouldNotify matrix', () => {
   assert.equal(shouldNotify('never', 'fail'), false);
@@ -66,19 +79,7 @@ test('claude run: args, log, session meta, progress, ok status', async () => {
   assert.equal(done.exitCode, 0);
   assert.equal(done.meta.sessionId, 'sess-9');
   assert.equal(done.progress.activity, 'done');
-  // The log is written through a write stream, and `stream.end()` only starts the
-  // flush — so a run can be recorded `ok` a few milliseconds before its last lines
-  // reach disk. Reading immediately was a real flake (failing ~2 runs in 3 under
-  // load, passing in isolation), and it was the test's assumption that was wrong,
-  // not the runner: see the note in settle() for why the status deliberately does
-  // not wait for the flush.
-  let log = '';
-  for (let i = 0; i < 50 && !(log.includes('sess-9') && log.includes('done!')); i++) {
-    log = readFileSync(done.logPath, 'utf8');
-    if (log.includes('sess-9') && log.includes('done!')) break;
-    await sleep(10);
-  }
-  assert.ok(log.includes('sess-9') && log.includes('done!'), `log never completed: ${JSON.stringify(log.slice(0, 200))}`);
+  await logWith(done.logPath, 'sess-9', 'done!');
   assert.deepEqual(notifications, ['test job: ok']);
 });
 
@@ -98,7 +99,7 @@ test('command run: zsh -lc, raw log, fail status + notify on failure', async () 
   const done = getRun(db, run.id);
   assert.equal(done.status, 'fail');
   assert.equal(done.exitCode, 3);
-  assert.ok(readFileSync(done.logPath, 'utf8').includes('hi'));
+  await logWith(done.logPath, 'hi');
   assert.deepEqual(notifications, ['test job: fail']);
 });
 
@@ -461,7 +462,7 @@ test('requestStop: a well-behaved child stops at SIGINT and is recorded `stopped
   assert.equal(after.meta.stopRung, 'SIGINT');
   // The whole point of a graceful stop: the session survives to be resumed.
   assert.equal(after.meta.sessionId, 'sess-9', 'stop metadata must not clobber the sessionId');
-  assert.match(readFileSync(after.logPath, 'utf8'), /winding down at the next safe point/);
+  await logWith(after.logPath, 'winding down at the next safe point');
 });
 
 test('requestStop: exit code 0 does not make a stopped run look successful', async () => {
@@ -496,8 +497,7 @@ test('requestStop: a deaf child is escalated SIGINT → SIGTERM → SIGKILL', as
   // KILL_GRACE_MS is a fixed 10s, so drive the last rung directly rather than
   // making the suite wait for it.
   assert.equal(getRun(db, run.id).status, 'running');
-  const rungs = readFileSync(getRun(db, run.id).logPath, 'utf8');
-  assert.match(rungs, /still running after 0s — SIGTERM/);
+  await logWith(getRun(db, run.id).logPath, 'still running after 0s — SIGTERM');
 });
 
 test('requestStop is idempotent and does not restart the ladder', async () => {
@@ -563,8 +563,7 @@ test('gracefulStop: false skips the polite rung entirely', async () => {
 
   runner2.requestStop(run.id, { reason: 'paused (soft)' });
   assert.deepEqual(child.signals, ['SIGTERM'], 'no SIGINT — it was told there is no safe point');
-  await sleep(20); // the log is a write stream; let it reach disk
-  assert.match(readFileSync(getRun(db, run.id).logPath, 'utf8'), /no safe stopping point/);
+  await logWith(getRun(db, run.id).logPath, 'no safe stopping point');
 });
 
 // --- wind-down with subagents in flight -------------------------------------
@@ -603,10 +602,7 @@ test('subagents mid-flight: the signal is held, not sent', async () => {
   await sleep(2_500); // one FANOUT_POLL_MS tick
   assert.deepEqual(child.signals, ['SIGINT'], 'signalled once the fan-out settled');
   assert.equal(getRun(db, run.id).meta.stopRung, 'SIGINT');
-  await sleep(20);
-  const log = readFileSync(getRun(db, run.id).logPath, 'utf8');
-  assert.match(log, /2 subagents mid-flight, holding the signal/);
-  assert.match(log, /fan-out settled after/);
+  await logWith(getRun(db, run.id).logPath, '2 subagents mid-flight, holding the signal', 'fan-out settled after');
 });
 
 test('the hold is bounded — a wedged subagent still gets stopped', async () => {
@@ -797,5 +793,6 @@ test('a run log is created 0600', async () => {
   call.child.emit('close', 0);
   await sleep(30);
   const done = getRun(db, run.id);
+  await logWith(done.logPath); // no text: just until the file exists
   assert.equal(statSync(done.logPath).mode & 0o777, 0o600);
 });
