@@ -1,0 +1,79 @@
+/* Front Desk's phone page in the Morning look.
+   PART 1 replaces the values of these tokens in relay/web/system.css (same names, no new hue).
+   PART 2 goes into the <style> block of relay/web/index.html, in place of the rules it names.
+   phone-base.css is relay/web/system.css as it was at commit e2074e0; only this mock loads it. */
+
+/* ---- PART 1: tokens ---- */
+:root{
+ --page:#FFF3E6;--surface:#FFFFFF;--surface-2:#FFF9F2;--surface-3:#FBE7D1;
+ --ink:#1D2740;--ink-2:#56607A;--ink-3:#56607A;--line:#F0DFCC;--line-2:#F6EADB;--line-strong:#CFC7C0;--control-edge:#A29FA4;--line-dash:#CFC7C0;
+ --info:#2447B5;--info-ink:#1D3A97;--info-wash:#E9F2FA;--info-edge:#B9C8E6;--info-ring:rgba(36,71,181,.30);
+ --bad:#B3263A;--bad-wash:#FDEBDD;--bad-edge:#E0A79F;--warn:#8A5200;--warn-ink:#8A5200;--warn-wash:#FDEFD3;--warn-fill:#8A5200;--warn-edge:#E6C489;
+ --ok:#1C6B45;--ok-wash:#E4F1E6;--ok-edge:#A9CDB6;--muted:#56607A;--muted-wash:#FBE7D1;--muted-edge:#56607A;
+ --shadow-1:0 10px 30px -14px rgba(120,72,20,.22),0 1px 2px rgba(120,72,20,.06);
+ --alert:#FFDDAE;--alert-ink:#1D2740;--sun:#FFC861;
+ --sky-0:#16264A;--sky-1:#2F5480;--sky-2:#8FA9BE;--sky-3:#F5C893;--sky-4:#FFE2B0;--sky-5:#CBE4F4}
+[data-theme="dark"]{
+ --page:#131B2E;--surface:#1C263D;--surface-2:#243049;--surface-3:#2E3A56;
+ --ink:#FBF1E4;--ink-2:#B9BFCE;--ink-3:#B9BFCE;--line:#33405C;--line-2:#2B3751;--line-strong:#52607E;--control-edge:#6C7894;--line-dash:#52607E;
+ --info:#9DB7FF;--info-ink:#B5C9FF;--info-fill:#9DB7FF;--info-fill-hover:#B5C9FF;--on-fill:#131B2E;--info-wash:#2A3857;--info-edge:#52669B;--info-ring:rgba(157,183,255,.38);
+ --bad:#FF8E8E;--bad-wash:#45303A;--bad-edge:#8B4C57;--warn:#F5BE6B;--warn-ink:#F5BE6B;--warn-wash:#43382F;--warn-fill:#F5BE6B;--warn-edge:#7E6440;
+ --ok:#74D6A0;--ok-wash:#22403F;--ok-edge:#3F6F62;--muted:#B9BFCE;--muted-wash:#2E3A56;--muted-edge:#B9BFCE;
+ --shadow-1:0 14px 34px -16px rgba(0,0,0,.6);
+ --alert:#4A3A2C;--alert-ink:#FBF1E4;--sun:#FFD27A;
+ --sky-0:#162444;--sky-1:#2A4871;--sky-2:#718A9F;--sky-3:#BFA17B;--sky-4:#C7B391;--sky-5:#9FB4C4}
+
+/* ---- PART 2: the page ---- */
+.appbar{height:auto;min-height:50px;padding:env(safe-area-inset-top) 18px 0;gap:10px;border-bottom:0;background:color-mix(in srgb,var(--page) 86%,transparent);-webkit-backdrop-filter:saturate(1.4) blur(18px);backdrop-filter:saturate(1.4) blur(18px)}
+.appbar .state{font-size:12.5px;font-variant-numeric:tabular-nums}
+.bell{width:26px;height:26px;flex:none;border-radius:7px;background:var(--ink);color:var(--sun);padding:4px}
+.phone{max-width:560px;padding:8px 14px calc(44px + env(safe-area-inset-bottom))}
+.phone .sect{margin:28px 0 0}.phone .sect__t{margin:0 4px 10px;gap:8px;font-size:17px;font-weight:700;letter-spacing:-.02em}
+.phone :is(.card,.blank){border:0;border-radius:16px;box-shadow:var(--shadow-1);background:var(--surface)}
+.phone .card__body{padding:16px;gap:12px}.phone .card__body>*{margin:0}.phone .row{padding:13px 16px}
+.phone .banner{border:0;border-radius:14px;margin:0 0 10px;padding:12px 14px;line-height:1.5;background:var(--alert);color:var(--alert-ink)}.phone .banner svg{color:inherit;flex:none;margin-top:2px}
+.count{min-width:21px;height:21px;padding:0 6px;border-radius:11px;display:inline-grid;place-items:center;background:var(--surface-3);color:var(--ink-2);font-size:11.5px;font-weight:600}.count:empty{display:none}
+/* A quiet state is a ring, not a dashed ghost: it was hard to see on the phone. */
+.phone .state--muted .state__dot,.appbar .state--muted .state__dot{border:1.5px solid var(--muted);background:none}
+
+/* The page opens with the answer, in words, as LaunchBox does. */
+.phone .lead{margin:10px 4px 14px;font-size:27px;line-height:1.1;font-weight:750;letter-spacing:-.035em;text-wrap:balance}
+.lead .over__n{font:inherit;letter-spacing:inherit;color:inherit;display:inline}
+/* Two cards painted with the hour: app.js sets --b and --f from the --sky tokens. */
+.phone .over{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px}
+.over__t{border-radius:18px;padding:13px 15px 15px;background:var(--b,var(--surface));color:var(--f,var(--ink));min-width:0;min-height:112px;display:flex;flex-direction:column}
+.over__t h3{margin:0 0 auto;font-size:12.5px;font-weight:500}
+.over__p{display:flex;gap:18px;padding-top:12px}.over__p .over__n{display:block;font-size:27px;font-weight:700;line-height:1;letter-spacing:-.03em;font-family:var(--sans)}.over__k{display:block;margin-top:4px;font-size:12px}
+.use{display:grid;gap:9px;padding-top:10px}.use:empty{display:none}.use__l{display:flex;justify-content:space-between;gap:8px;font-size:12px}.use__l .mono{color:inherit;font-weight:600}
+.use__b{height:5px;margin-top:4px;border-radius:3px;background:color-mix(in srgb,currentColor 20%,transparent);overflow:hidden}.use__b>i{display:block;height:100%;border-radius:3px;background:currentColor}
+
+/* One card open at a time: the others are one line each, so all of them fit on the first screen. */
+/* Each item stays a .card of its own (scripts/ui-check.mjs counts one primary button for each); the group draws the shape. */
+.phone .needs{border-radius:16px;overflow:hidden;background:var(--surface);box-shadow:var(--shadow-1)}.phone .needs>.need{border-radius:0;box-shadow:none;margin:0}.phone .needs>.need+.need{border-top:1px solid var(--line-2)}
+.need>summary{list-style:none;cursor:pointer;padding:13px 14px 13px 16px;display:grid;grid-template-columns:20px minmax(0,1fr) 16px;gap:12px;align-items:center;min-height:62px}.need>summary::-webkit-details-marker{display:none}
+.need>summary::after{content:"";width:7px;height:7px;border:solid var(--ink-2);border-width:0 1.8px 1.8px 0;transform:rotate(-45deg);justify-self:center;transition:transform .15s}.need[open]>summary::after{transform:rotate(45deg) translate(-2px,-2px)}
+.need .row__n{display:block;font-size:14.5px;font-weight:600;line-height:1.35}.need:not([open]) .row__n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.need .cell__l2{font-size:12.5px;color:var(--ink-2);display:block}
+.need .glyph{width:20px;height:20px;display:grid;place-items:center;background:none;color:var(--ink-2)}
+.need>.card__body{padding:2px 16px 18px}.phone .needs>.need.item--target{box-shadow:inset 4px 0 0 var(--info)}
+.detail{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5;font-size:14.5px}
+/* The whole question is shown. A rule line drawn with dashes becomes one thin line. */
+.snippet{margin:0;max-height:none;overflow:visible;border:1px solid var(--line);border-radius:11px;background:var(--surface-2);padding:11px 12px;font:400 11.5px/1.6 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
+.snippet hr{border:0;border-top:1px solid var(--line-strong);margin:7px 0}
+.note:empty{display:none}.note{font-size:12.5px}
+
+.phone .btn{height:48px;padding:0 18px;justify-content:center;border-radius:12px;font-size:14.5px;font-weight:600;border-color:var(--line-strong)}.phone .btn:active{transform:scale(.985)}
+.phone .btn--primary{border-color:transparent}
+.phone .btn:disabled,.phone .btn:disabled:hover{opacity:1;background:var(--surface-3);border-color:transparent;color:var(--ink-2)}
+.choices{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:10px}.phone .btn--ghost{font-weight:500}
+.phone select{height:48px;border-radius:12px;padding:0 12px;font-size:14.5px;width:100%;background:var(--surface-2);color:var(--ink);border:1px solid var(--line-strong)}
+.phone :is(textarea,input[type=text]){width:100%;border:1px solid var(--line-strong);border-radius:12px;padding:12px 13px;font:400 14.5px/1.45 var(--sans);color:var(--ink);background:var(--surface-2)}.phone textarea{min-height:76px;resize:none;display:block}
+.phone :is(textarea,input[type=text],select):focus{outline:0;border-color:var(--info);box-shadow:0 0 0 3px var(--info-ring)}.phone :is(textarea,input)::placeholder{color:var(--ink-2)}
+.phone :is(.btn,summary):focus-visible{outline:2px solid var(--info);outline-offset:2px;border-radius:12px}
+
+.siderow{grid-template-columns:minmax(0,1fr) auto;align-items:center}.cell{min-width:0}.cell__l1,.cell__l2{overflow-wrap:anywhere}.phone .siderow .state{font-size:12.5px}
+.projrow{align-items:start;row-gap:8px}.projrow__side{display:grid;justify-items:end;gap:9px}.projrow__n{white-space:nowrap}.projrow__note{grid-column:1/-1}.projrow .btn{height:44px;min-width:92px;padding:0 14px;font-size:13.5px;font-weight:600}
+.aside{margin:14px 4px 8px}
+.solo{text-align:center;padding:34px 6px 0}.solo .bell{width:62px;height:62px;border-radius:17px;padding:10px}.solo h2{margin:18px 0 6px;font-size:27px;font-weight:750;letter-spacing:-.035em}.solo .t-body{margin:0 auto 20px;max-width:34ch;color:var(--ink-2);line-height:1.5;font-size:14.5px}.solo .stack{gap:14px}
+.solo #pairCode{height:68px;text-align:center;font:600 27px/1 var(--mono);letter-spacing:.32em;text-indent:.32em;border-radius:16px;background:var(--surface)}.solo #pairCode::placeholder{font:400 14.5px/1 var(--sans);letter-spacing:0}.solo #pairBtn{width:100%}
+.letters{margin:4px 0 22px;display:flex;justify-content:center;gap:6px;font-size:24px;font-weight:600}.letters i{font-style:normal;width:44px;height:56px;display:grid;place-items:center;background:var(--surface);border-radius:12px;box-shadow:var(--shadow-1)}.letters b{width:8px}
+.setup{margin-top:30px}.setup summary{cursor:pointer;padding:12px 4px;font-weight:500}[hidden]{display:none!important}
