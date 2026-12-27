@@ -7,8 +7,8 @@ Nothing here is served by the daemon. Every name and number in the mock is made 
 |---|---|
 | `index.html` + `mock.js` | The LaunchBox pages. 15 states in the bar at the top. `#today&state=busy&dark` opens one |
 | `v3.css`, `fonts/` | The real stylesheet and fonts. The build copies them as they are |
-| `phone.html` + `phone.js` | Front Desk's phone page: four ways to jump, four other screen sizes, 17 states, light and dark. `#main&fold` opens one state with one way, as a real page |
-| `phone.css` | Part 1: new values for tokens in Front Desk's `relay/web/system.css`. Part 2: page rules. Part 3: ways to jump and wide screens |
+| `phone.html` + `phone.js` | Front Desk's phone page: four pages, four other screen sizes, 17 states, light and dark. `#main&sessions-tab` opens one state on one page, full size |
+| `phone.css` | Part 1: new values for tokens in Front Desk's `relay/web/system.css`. Part 2: page rules. Part 3: the four pages and wide screens |
 | `phone-base.css` | A copy of Front Desk's `system.css` at commit `e2074e0`, only for the mock |
 
 Where the mock and this file disagree, this file wins. Where either disagrees with what the
@@ -105,42 +105,46 @@ answer box is left out and "Run again" stays. Without 5 the bead lists are read 
 
 The phone shows the same day with the same colours, and only what its snapshot holds: no next
 start, no history, no reset times. It keeps its own fonts (the phone's), its name, its bell and
-its order of sections.
+what each section says.
 
 | Change | Why |
 |---|---|
 | The headline is the count, in words | the first look answers "does anything need me" |
 | Two cards: working now, Claude used | the same shape as Today |
+| Four pages with a bar at the bottom | the page was 3.7 screens long |
 | Things that need you: one open, the rest one line | all of them fit on the first screen; a push opens its own |
 | The dialog text is shown whole; a line of dashes is a thin line | option 3 was cut off, and the dashes took two rows |
 | A quiet state is a ring | the dashed dot could hardly be seen |
 | No reply form when every session is busy | it was a form that could not be used |
 | An alert is apricot with dark text | the same alert as LaunchBox |
 
-### Ways to jump (the owner picks one; not picked yet)
+### Four pages and a bar at the bottom (the owner picked this on 2026-12-27)
 
-The page was 3.7 phone screens long. In all four ways the things that need you come first, all of
-them fit on the first screen of a 390 px phone, and after an answer the next one opens by itself.
+The page was 3.7 phone screens long. Now the things that need you come first, and all of them fit
+on the first screen of a 390 px phone. The other choices (one folded page, one item at a time, a
+side menu) are in the history of this folder, commit `a0bf56f`.
 
-| Way | In the URL | Everything else is |
-|---|---|---|
-| Tabs at the bottom (proposed) | `tabs` | one tap away: Needs you, Sessions, Projects, Settings |
-| One page, folded | `fold` | one line each; a button at the bottom goes to the next open item |
-| One at a time | `deck` | behind "Show everything"; one question fills the screen |
-| Side menu | `menu` | behind the button at the top left: two taps |
+| Page | Holds, in this order |
+|---|---|
+| Needs you | headline, the list, the two cards, Good to know, Answered |
+| Sessions | the sessions, Say something to a session |
+| Projects | the projects, Finished, to merge at the Mac |
+| Settings | Pushes, This phone |
 
-- The count is on the tab, the menu button or the bottom button at all times. A dot marks Projects
-  with an error, and Settings while pushes are off. "Pushes are off" also stands under the headline.
-- The next item opens by itself only after the laptop says the answer is done, and never while a
-  reply is being written. Its buttons wait one second, so a second tap cannot answer it by accident.
+- The bar is always in view. The count sits on Needs you. A dot marks Projects with an error, and
+  Settings while pushes are off. "Pushes are off" also stands under the headline, with Resume.
+- The page opens on Needs you. A push opens its own item there, from any page.
+- No bar while pairing, loading or in the browser.
+- After an answer the next item opens by itself, but only when the laptop says the answer is done,
+  and never while a reply is being written. Its buttons wait one second, so a second tap cannot
+  answer it by accident.
 - Allow and Deny stay under the question, not in a fixed bar: the whole question is passed first.
-- A push still opens its own item, on the Needs you page.
 
 ### Screen sizes
 
 | Width | Layout |
 |---|---|
-| under 640 px | one column, the chosen way to jump |
+| under 640 px | one column, the bar at the bottom |
 | 640 px and more (phone on its side, tablet) | pages as icons at the left edge; the list and the open item side by side |
 | the same, under 480 px high | thinner top bar and smaller headline |
 | 1000 px and more | the pages show their names and what they hold |
@@ -162,8 +166,7 @@ hand, so the whole restyle is one upload.
 ## 4. How it was checked
 
 15 states × 6 pages × 2 themes at 1440, 1000, 760 and 1720 px: contrast 4.5 or more, nothing
-outside the page, no text cut. 928 clicks: no error. Phone page: 17 states × 4 ways × 2
-themes at 320×568, 390×780, 667×375, 844×390, 820×1180 and 1180×820, every page opened and every
+outside the page, no text cut. 928 clicks: no error. Phone page: 17 states × 2 themes at 320×568, 390×780, 667×375, 844×390, 820×1180 and 1180×820, every page opened and every
 button clicked: contrast, sideways scroll, button height of 44 or more, cut text, double ids, one
 primary button in a card. The check was seen to fail on a broken page. Chrome only; not on a real
 phone yet.
