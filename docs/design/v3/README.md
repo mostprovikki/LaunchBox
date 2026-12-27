@@ -7,8 +7,8 @@ Nothing here is served by the daemon. Every name and number in the mock is made 
 |---|---|
 | `index.html` + `mock.js` | The LaunchBox pages. 15 states in the bar at the top. `#today&state=busy&dark` opens one |
 | `v3.css`, `fonts/` | The real stylesheet and fonts. The build copies them as they are |
-| `phone.html` + `phone.js` | Front Desk's phone page: 17 screens, light and dark. `#pair` opens one |
-| `phone.css` | Part 1: new values for tokens in Front Desk's `relay/web/system.css`. Part 2: page rules |
+| `phone.html` + `phone.js` | Front Desk's phone page: four ways to jump, four other screen sizes, 17 states, light and dark. `#main&fold` opens one state with one way, as a real page |
+| `phone.css` | Part 1: new values for tokens in Front Desk's `relay/web/system.css`. Part 2: page rules. Part 3: ways to jump and wide screens |
 | `phone-base.css` | A copy of Front Desk's `system.css` at commit `e2074e0`, only for the mock |
 
 Where the mock and this file disagree, this file wins. Where either disagrees with what the
@@ -117,6 +117,39 @@ its order of sections.
 | No reply form when every session is busy | it was a form that could not be used |
 | An alert is apricot with dark text | the same alert as LaunchBox |
 
+### Ways to jump (the owner picks one; not picked yet)
+
+The page was 3.7 phone screens long. In all four ways the things that need you come first, all of
+them fit on the first screen of a 390 px phone, and after an answer the next one opens by itself.
+
+| Way | In the URL | Everything else is |
+|---|---|---|
+| Tabs at the bottom (proposed) | `tabs` | one tap away: Needs you, Sessions, Projects, Settings |
+| One page, folded | `fold` | one line each; a button at the bottom goes to the next open item |
+| One at a time | `deck` | behind "Show everything"; one question fills the screen |
+| Side menu | `menu` | behind the button at the top left: two taps |
+
+- The count is on the tab, the menu button or the bottom button at all times. A dot marks Projects
+  with an error, and Settings while pushes are off. "Pushes are off" also stands under the headline.
+- The next item opens by itself only after the laptop says the answer is done, and never while a
+  reply is being written. Its buttons wait one second, so a second tap cannot answer it by accident.
+- Allow and Deny stay under the question, not in a fixed bar: the whole question is passed first.
+- A push still opens its own item, on the Needs you page.
+
+### Screen sizes
+
+| Width | Layout |
+|---|---|
+| under 640 px | one column, the chosen way to jump |
+| 640 px and more (phone on its side, tablet) | pages as icons at the left edge; the list and the open item side by side |
+| the same, under 480 px high | thinner top bar and smaller headline |
+| 1000 px and more | the pages show their names and what they hold |
+
+The mock uses container queries on `.dev` because it shows many screens at once. The page itself
+has one screen: write the same rules as `@media`, let the document scroll, and hide the bottom bar
+while the keyboard is open. Keep the `env(safe-area-inset-*)` paddings: a phone on its side has its
+camera at the left or right.
+
 Rules that stay: every element id, one primary button in a card, buttons of 44 px or more, font
 sizes from the closed list, no hex colour outside `system.css`, no request to another host, a
 sent reply closes the keyboard and shows its note, "Hold: only the Mac can lift it" needs a
@@ -129,5 +162,8 @@ hand, so the whole restyle is one upload.
 ## 4. How it was checked
 
 15 states × 6 pages × 2 themes at 1440, 1000, 760 and 1720 px: contrast 4.5 or more, nothing
-outside the page, no text cut. 928 clicks: no error. 17 phone screens in both themes at 390 and
-375 px: contrast, sideways scroll, button height. Chrome only; not on a real phone yet.
+outside the page, no text cut. 928 clicks: no error. Phone page: 17 states × 4 ways × 2
+themes at 320×568, 390×780, 667×375, 844×390, 820×1180 and 1180×820, every page opened and every
+button clicked: contrast, sideways scroll, button height of 44 or more, cut text, double ids, one
+primary button in a card. The check was seen to fail on a broken page. Chrome only; not on a real
+phone yet.
