@@ -34,6 +34,7 @@ import { createBurst, BURST_DEFAULTS } from './lib/burst.js';
 import { createBeads } from './lib/beads.js';
 import { localiseGraphHtml } from './lib/beads-graph.js';
 import { createWorktrees } from './lib/worktree.js';
+import { fitOf, isOneLabel } from './lib/beads.js';
 import { createBranches } from './lib/branches.js';
 import { runHooksDir } from './lib/run-profile.js';
 import { approveGuards, guardProblem, guardStatus } from './lib/guard-files.js';
@@ -41,7 +42,7 @@ import { noteVerdict, matchesAlways, DEFAULT_CAPS, SHADOW_NEEDED } from './lib/t
 import { createTriage } from './lib/triage.js';
 import { inboxItems, recordHold, knownBead, latestBeadRun, HOLD_DAYS, triageForTip, triageView, beadTitles } from './lib/inbox.js';
 import {
-  createProjects, parseProjectConfig, rejectedConfig, CONFIG_FILE, isRefTampered, retryCapped,
+  createProjects, parseProjectConfig, pinDeclaration, rejectedConfig, CONFIG_FILE, isRefTampered, retryCapped,
   DEFAULT_POLL_SEC as BEADS_DEFAULT_POLL_SEC, POLL_FLOOR_SEC as BEADS_POLL_FLOOR_SEC,
 } from './lib/projects.js';
 import { next24hOf, sinceSummary, nextSummary, needsList, failedJobRuns, DEFAULT_SINCE_MS } from './lib/today.js';
@@ -2417,6 +2418,82 @@ export function createApp({
       res.status(out.status).json({ ...out.body, noted });
     } catch (err) {
       res.status(500).json({ error: err?.message ?? String(err), code: 'error', noted });
+    }
+  });
+
+  // ---- Give a ready bead to LaunchBox, or take it back (claude-scheduler-6ei.6).
+  // Both only touch the label. What starts a bead is still the poller, and it
+  // looks at active projects only.
+
+  // The label the poller will look for: the file as it is now, with what the owner
+  // approved kept for an active project. Answers the 409 itself and returns null
+  // when there is no usable one.
+  async function autoLabelOf(project, res) {
+    const stored = project.config ?? {};
+    const parsed = parseProjectConfig(await projects.readDeclaration(project.id) ?? stored);
+    const label = parsed.ok ? pinDeclaration(project, stored, parsed.config).config.autoLabel : null;
+    if (isOneLabel(label)) return label;
+    const error = parsed.ok
+      ? `${CONFIG_FILE}: autoLabel must be one label, without a comma or a quote`
+      : parsed.errors.join('; ');
+    res.status(409).json({ error, code: 'no-config' });
+    return null;
+  }
+
+  const bdFailed = (res, { busy, reason, message }) => res.status(busy ? 503 : 502)
+    .json({ error: reason ?? message, code: busy ? 'busy' : 'bd-failed', busy: !!busy });
+
+  app.get('/api/v2/projects/:id/ready-all', async (req, res) => {
+    if (!needProjects(res)) return;
+    const project = getProject(db, req.params.id);
+    if (!project) return res.status(404).json({ error: 'not found', code: 'not-found' });
+    try {
+      const label = await autoLabelOf(project, res);
+      if (!label) return;
+      const rows = await beads.readyAll(project);
+      res.json({
+        beads: rows.map((b) => ({
+          id: b.id, title: b.title, priority: b.priority, given: b.labels.includes(label), ...fitOf(b),
+        })),
+      });
+    } catch (err) {
+      bdFailed(res, err);
+    }
+  });
+
+  // Body { on }. Giving asks for Touch ID, because on an active project it lets
+  // an agent run; taking back only narrows, so the token is enough.
+  app.put('/api/v2/projects/:id/beads/:beadId/given', async (req, res) => {
+    if (!needProjects(res)) return;
+    const beadId = req.params.beadId;
+    const on = req.body?.on;
+    const refuse = (status, code, error) => res.status(status).json({ error, code });
+    if (!BEAD_ID_RE.test(beadId)) return refuse(400, 'invalid', 'invalid bead id');
+    if (typeof on !== 'boolean') return refuse(400, 'invalid', '`on` must be true or false');
+    const project = getProject(db, req.params.id);
+    if (!project) return refuse(404, 'not-found', 'not found');
+    try {
+      const label = await autoLabelOf(project, res);
+      if (!label) return;
+      const bead = await beads.get(project, beadId);
+      if (!bead) return refuse(404, 'not-found', 'not found');
+      if (on) {
+        if (bead.type === 'epic') return refuse(409, 'epic', 'an epic cannot be given; give its beads instead');
+        const ready = await beads.readyAll(project);
+        if (!ready.some((b) => b.id === beadId)) return refuse(409, 'not-ready', 'this bead is not ready');
+      }
+      if (bead.labels.includes(label) !== on) {
+        if (on && !await approve(req, res, {
+          action: 'bead.give',
+          detail: `give the bead ${beadId} “${clampName(bead.title)}” in “${clampName(project.name)}” to LaunchBox, so an agent can run it unattended`,
+          grace: true,
+        })) return;
+        const out = await beads.setLabel(project, beadId, label, on);
+        if (!out.ok) return bdFailed(res, out);
+      }
+      res.json({ ok: true, projectId: project.id, beadId, given: on });
+    } catch (err) {
+      bdFailed(res, err);
     }
   });
 

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeBd, bdReadyRow } from './helpers.js';
-import { createBeads, normaliseBead, BeadsError, BD_TIMEOUT_MS, BD_ACTOR, BD_RUN_ACTOR, SCHEDULER_ACTORS, isSchedulerActor } from '../lib/beads.js';
+import { createBeads, normaliseBead, fitOf, BeadsError, BD_TIMEOUT_MS, BD_ACTOR, BD_RUN_ACTOR, SCHEDULER_ACTORS, isSchedulerActor } from '../lib/beads.js';
 
 // Every test here asserts a behaviour that was measured against real bd 1.1.0 in
 // docs/spikes/. Nothing shells out to the real binary.
@@ -303,4 +303,55 @@ test('normaliseBead carries description and acceptance', () => {
   assert.equal(b.acceptance, 'done when y');
   assert.equal(normaliseBead({ id: 'x' }).description, null);
   assert.equal(normaliseBead({ id: 'x' }).acceptance, null);
+});
+
+// ---- claude-scheduler-6ei.6: every ready bead, and the label that gives one away.
+// Written from bd 1.1.0's help text, not from a measured run.
+
+test('readyAll asks for every ready bead, with no label and no limit, and drops epics', async () => {
+  const bd = fakeBd({
+    ready: ready([bdReadyRow({ id: 'a' }), bdReadyRow({ id: 'e', issue_type: 'epic' }), bdReadyRow({ id: 'b', labels: ['unattended'] })]),
+  });
+  const rows = await createBeads({ execFileFn: bd }).readyAll(PROJECT);
+  assert.deepEqual(rows.map((b) => b.id), ['a', 'b']);
+  assert.deepEqual(bd.calls[0].args, ['ready', '--json', '--limit', '0']);
+  assert.equal(bd.calls[0].opts.timeout, BD_TIMEOUT_MS);
+  assert.equal(bd.calls[0].env.BEADS_DIR, '/repo/.beads');
+});
+
+test('fitOf reads the verdict and its reason from the first line of the design field', () => {
+  const fit = (design, labels = []) => fitOf({ design, labels });
+  assert.deepEqual(fit('unattended: yes'), { fit: 'good', why: null });
+  assert.deepEqual(fit('Unattended: yes — small, tested\n\nmore — text'), { fit: 'good', why: 'small, tested' });
+  assert.deepEqual(fit('unattended: no - owner decided T5: a merge - path\nx'), { fit: 'you', why: 'owner decided T5: a merge - path' });
+  assert.deepEqual(fit('unattended: yes – ok', ['human']), { fit: 'you', why: 'ok' });
+  assert.deepEqual(fit(null, ['human']), { fit: 'you', why: null });
+  for (const d of [null, '', 'unattended: yesterday', 'unattended: maybe - x', 'Steps - one', 'Steps\nunattended: yes']) {
+    assert.deepEqual(fit(d), { fit: 'unjudged', why: null }, String(d));
+  }
+  assert.equal(fit(`unattended: no - ${'x'.repeat(140)}`).why, 'x'.repeat(140));
+  assert.equal(fit(`unattended: no - ${'x'.repeat(141)}`).why, `${'x'.repeat(139)}…`);
+});
+
+test('setLabel adds or removes one label and reports busy and failure', async () => {
+  const run = async (reply, on) => {
+    const bd = fakeBd({ update: reply });
+    const out = await createBeads({ execFileFn: bd }).setLabel(PROJECT, 'sp-1', 'unattended', on);
+    return { out, args: bd.calls[0].args };
+  };
+  assert.deepEqual(await run({}, true), {
+    out: { ok: true, busy: false, reason: null }, args: ['update', 'sp-1', '--add-label', 'unattended'],
+  });
+  assert.deepEqual((await run({}, false)).args, ['update', 'sp-1', '--remove-label', 'unattended']);
+  assert.deepEqual((await run({ code: 1, stderr: 'nope' }, true)).out, { ok: false, busy: false, reason: 'nope' });
+  assert.equal((await run({ timeout: true }, true)).out.busy, true);
+});
+
+test('setLabel refuses a label bd would read as another or several, without calling bd', async () => {
+  const bd = fakeBd();
+  const beads = createBeads({ execFileFn: bd });
+  for (const label of ['a,b', '"a"', 'a\nb', '', null]) {
+    assert.equal((await beads.setLabel(PROJECT, 'sp-1', label, true)).ok, false, String(label));
+  }
+  assert.equal(bd.calls.length, 0);
 });
