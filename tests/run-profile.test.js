@@ -58,6 +58,25 @@ test("a bead run cannot read the broker's folder", () => {
   }
 });
 
+// claude-scheduler-12c: the owner's finance records sit outside the data dir and the
+// credential folders, so a run could read them.
+test("no run can read or edit the owner's private folders", () => {
+  const dir = join(homedir(), 'Documents/Financials');
+  const profiles = [
+    ...['default', 'acceptEdits', 'auto'].map((permMode) => [permMode, runSettings({ permMode, ...ctx })]),
+    ['triage', triageSettings(ctx)],
+  ];
+  for (const [name, s] of profiles) {
+    for (const v of new Set([dir, existsSync(dir) ? realpathSync(dir) : dir])) {
+      assert.ok(s.sandbox.filesystem.denyRead.includes(v), `${name} sandbox denyRead ${v}`);
+      for (const tool of ['Read', 'Edit']) {
+        assert.ok(s.permissions.deny.includes(`${tool}(//${v.slice(1)}/**)`), `${name} denies ${tool} in ${v}`);
+      }
+    }
+    assert.equal((s.sandbox.filesystem.allowRead ?? []).some((p) => p.startsWith(dir)), false, `${name} carves nothing back`);
+  }
+});
+
 test('default mode allows no edits and no git writes', () => {
   const a = allowedTools({ permMode: 'default', projectPath: '/repo', beadId: 'sp-1', gates: null });
   assert.equal(a.some((t) => /^(Edit|Write)$|git (add|commit)/.test(t)), false);
