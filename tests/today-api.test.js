@@ -55,7 +55,13 @@ async function boot(t, { snap = null, branches = fakeBranches(), projects = null
     const res = await fetch(`http://127.0.0.1:${server.address().port}${path}`, { headers });
     return { status: res.status, body: await res.json().catch(() => null) };
   };
-  return { db, pause, get };
+  const post = async (path, headers = { Authorization: `Bearer ${token}` }) => {
+    const res = await fetch(`http://127.0.0.1:${server.address().port}${path}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: '{}',
+    });
+    return { status: res.status, body: await res.json().catch(() => null) };
+  };
+  return { db, pause, get, post };
 }
 
 const usageAt = (percent) => {
@@ -236,6 +242,60 @@ test('next: the fires of the overview, beads that start by themselves, and what 
   assert.equal(next.blockedBy.pause.mode, 'hold');
   assert.equal(next.blockedBy.pause.until, pause.status().until);
   assert.equal(next.blockedBy.budget.code, 'reserve');
+});
+
+// --- dismiss a failed run (claude-scheduler-6ei.3) ---------------------------
+const dismissPath = (id) => `/api/v2/runs/${id}/dismiss`;
+const dismissedRows = (db) => db.prepare(`SELECT key, value FROM settings WHERE key LIKE 'dismissed:%'`).all();
+
+test('a dismissed failure leaves the list and a newer one comes back', async (t) => {
+  const { db, get, post } = await boot(t);
+  const job = plainJob(db, { name: 'broken' });
+  const other = ended(db, plainJob(db, { name: 'other' }), 6, { status: 'fail' });
+  const first = ended(db, job, 5, { status: 'fail' });
+  const needs = async () => (await get('/api/v2/today')).body.needs;
+  assert.deepEqual((await needs()).items.map((i) => i.runId), [other.id, first.id]);
+
+  const { status, body } = await post(dismissPath(first.id));
+  assert.equal(status, 200);
+  assert.ok(!Number.isNaN(Date.parse(body.at)));
+  assert.deepEqual(body, { ok: true, runId: first.id, at: body.at });
+  const after = await needs();
+  assert.deepEqual(after.items.map((i) => i.runId), [other.id], 'only the dismissed run is gone');
+  assert.equal(after.count, 1);
+
+  const second = ended(db, job, 1, { status: 'timeout' });
+  assert.deepEqual((await needs()).items.map((i) => [i.kind, i.runId]), [['failed', other.id], ['timed-out', second.id]]);
+  assert.equal((await post(dismissPath(second.id))).status, 200, 'a timeout can be dismissed too');
+  assert.deepEqual((await needs()).items.map((i) => i.runId), [other.id]);
+  assert.deepEqual((await get('/api/v2/overview')).body.attention.items.map((i) => i.id), [second.id], 'the overview still lists it');
+});
+
+test('dismissing the same run twice answers the same, with the first time', async (t) => {
+  const { db, post } = await boot(t);
+  const run = ended(db, plainJob(db), 1, { status: 'fail' });
+  assert.equal((await post(dismissPath(run.id))).status, 200);
+  const rows = dismissedRows(db);
+  assert.equal(rows.length, 1);
+  const at = '2026-01-02T03:04:05.000Z'; // so a second write would show
+  setSetting(db, rows[0].key, JSON.stringify({ at }));
+  assert.deepEqual(await post(dismissPath(run.id)), { status: 200, body: { ok: true, runId: run.id, at } });
+  assert.equal(dismissedRows(db).length, 1);
+});
+
+test('dismiss refuses no token, a bad id, an unknown run and a run that did not fail, and writes nothing', async (t) => {
+  const { db, post } = await boot(t);
+  const job = plainJob(db);
+  const failed = ended(db, job, 1, { status: 'fail' });
+  assert.equal((await post(dismissPath(failed.id), {})).status, 401);
+  assert.equal((await post(dismissPath('-x'))).status, 400);
+  assert.equal((await post(dismissPath('a'.repeat(129)))).status, 400);
+  assert.equal((await post(dismissPath('no-such-run'))).status, 404);
+  for (const status of ['ok', 'running', 'queued', 'killed', 'skipped']) {
+    const run = insertRun(db, { jobId: job.id, status, trigger: 'manual' });
+    assert.equal((await post(dismissPath(run.id))).status, 409, status);
+  }
+  assert.deepEqual(dismissedRows(db), []);
 });
 
 // --- the overview answer, pinned before the code moved -----------------------

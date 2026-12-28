@@ -1,5 +1,6 @@
-// tests/review-api.test.js — the review queue's three routes:
+// tests/review-api.test.js — the review queue's routes:
 //   GET    /api/v2/projects/:id/branches
+//   GET    /api/v2/projects/:id/branches/:name/diff
 //   POST   /api/v2/projects/:id/branches/:name/merge
 //   DELETE /api/v2/projects/:id/branches/:name
 //
@@ -517,6 +518,56 @@ test('merge refuses a branch that adds a GitHub workflow', async (t) => {
   assert.deepEqual(r.body.paths, ['.github/workflows/ci.yml']);
   assert.equal(approval.asked.length, 0, 'refused BEFORE approve()');
   assert.equal(mainCount(dir), 1, 'main untouched');
+});
+
+test('GET diff answers what the branch changes and asks for no approval', async (t) => {
+  const dir = repo();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const { db, base, close, approval } = await boot();
+  t.after(() => close());
+  branchWithCommit(dir, 'scheduler/r--sp-1', 'b.txt', 'hello');
+  const p = register(db, dir);
+
+  const r = await call(base(), 'GET', `${branchesPath(p.id)}/r--sp-1/diff`);
+  assert.equal(r.status, 200);
+  assert.deepEqual(Object.keys(r.body).sort(), ['files', 'patch', 'truncated']);
+  assert.deepEqual(r.body.files, [{ path: 'b.txt', add: 1, del: 0, binary: false }]);
+  assert.match(r.body.patch, /^\+hello$/m);
+  assert.equal(r.body.truncated, false);
+  assert.equal(approval.asked.length, 0);
+});
+
+test('GET diff is 404 for an unknown project or branch, and for a name outside scheduler/', async (t) => {
+  const dir = repo();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const { db, base, close } = await boot();
+  t.after(() => close());
+  branchWithCommit(dir, 'scheduler/r--sp-1', 'b.txt', 'hello');
+  branchWithCommit(dir, 'feature', 'c.txt', 'mine');
+  const p = register(db, dir);
+
+  assert.equal((await call(base(), 'GET', `${branchesPath('nope')}/r--sp-1/diff`)).status, 404);
+  for (const name of ['r--nope', 'feature', 'main', '../feature', 'scheduler/r--sp-1', 'r--sp-1^', 'r--sp-1..main']) {
+    const r = await call(base(), 'GET', `${branchesPath(p.id)}/${encodeURIComponent(name)}/diff`);
+    assert.equal(r.status, 404, name);
+    assert.ok(r.body?.error, `${name}: answered by the route, not by a missing one`);
+    assert.equal(r.body.patch, undefined, name);
+  }
+});
+
+test('GET diff is 502 when git cannot read the repo, and 501 without a branches engine', async (t) => {
+  const dir = repo();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const { db, base, close } = await boot();
+  t.after(() => close());
+  const p = register(db, dir);
+  rmSync(join(dir, '.git'), { recursive: true, force: true });
+  assert.equal((await call(base(), 'GET', `${branchesPath(p.id)}/r--sp-1/diff`)).status, 502);
+
+  const bare = await boot({ withBranches: false });
+  t.after(() => bare.close());
+  const q = register(bare.db, dir);
+  assert.equal((await call(bare.base(), 'GET', `${branchesPath(q.id)}/r--sp-1/diff`)).status, 501);
 });
 
 test('the branches route carries the latest triage for the current tip', async (t) => {

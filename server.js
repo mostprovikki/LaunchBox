@@ -36,6 +36,7 @@ import { localiseGraphHtml } from './lib/beads-graph.js';
 import { createWorktrees } from './lib/worktree.js';
 import { fitOf, isOneLabel, isSchedulerActor } from './lib/beads.js';
 import { createBranches } from './lib/branches.js';
+import { branchDiff } from './lib/branch-diff.js';
 import { runHooksDir } from './lib/run-profile.js';
 import { approveGuards, guardProblem, guardStatus } from './lib/guard-files.js';
 import { noteVerdict, matchesAlways, DEFAULT_CAPS, SHADOW_NEEDED } from './lib/triage-rules.js';
@@ -45,7 +46,7 @@ import {
   createProjects, parseProjectConfig, pinDeclaration, rejectedConfig, CONFIG_FILE, isRefTampered, retryCapped,
   DEFAULT_POLL_SEC as BEADS_DEFAULT_POLL_SEC, POLL_FLOOR_SEC as BEADS_POLL_FLOOR_SEC,
 } from './lib/projects.js';
-import { next24hOf, sinceSummary, nextSummary, needsList, failedJobRuns, DEFAULT_SINCE_MS } from './lib/today.js';
+import { next24hOf, sinceSummary, nextSummary, needsList, failedJobRuns, dismissedAt, recordDismissed, DEFAULT_SINCE_MS } from './lib/today.js';
 import { startUninstall } from './lib/uninstall.js';
 import { createSessionIndex, readSessionImage, ROW_UUID_RE } from './lib/sessions.js';
 
@@ -126,6 +127,7 @@ const NAME_IN_DIALOG_MAX = 60;
 // A bd issue id: `<prefix>-<suffix>`, optionally `.<n>` children. Anchored so
 // nothing bd would parse as a flag or a second argument gets through.
 const BEAD_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const RUN_ID_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,127}$/;
 
 const clampName = (name) => {
   const n = String(name ?? '');
@@ -2129,6 +2131,21 @@ export function createApp({
     }
   });
 
+  // What the branch changes, to read before a merge. Only reads, so approve() is not asked.
+  // Paths and patch are the branch's own text: untrusted, JSON only.
+  app.get('/api/v2/projects/:id/branches/:name/diff', async (req, res) => {
+    if (!needProjects(res) || !needBranches(res)) return;
+    const project = getProject(db, req.params.id);
+    const branch = branchName(req);
+    if (!project || !branch) return res.status(404).json({ error: 'not found' });
+    try {
+      res.json(await branchDiff(branches, project.path, branch));
+    } catch (err) {
+      const status = err?.code === 'unknown-branch' ? 404 : 502;
+      res.status(status).json({ error: err?.message ?? String(err), code: err?.code ?? null });
+    }
+  });
+
   app.post('/api/v2/projects/:id/branches/:name/merge', async (req, res) => {
     if (!needProjects(res) || !needBranches(res)) return;
     const project = getProject(db, req.params.id);
@@ -2329,6 +2346,9 @@ export function createApp({
       const latest = db.prepare(`SELECT id, jobId, status, exitCode, MAX(finishedAt) AS finishedAt FROM runs
         WHERE finishedAt IS NOT NULL AND status != 'skipped' GROUP BY jobId`).all();
 
+      const failedRuns = failedJobRuns({ runs: latest, jobs });
+      const dismissed = new Set(failedRuns.map(({ run }) => run.id).filter((id) => dismissedAt(db, id)));
+
       res.json({
         asOf: nowIso,
         since: sinceSummary({
@@ -2345,12 +2365,26 @@ export function createApp({
           }),
           readyByProject, pause: pause?.status() ?? null, budget: liveBudgetReason(policy.explain()),
         }),
-        needs: needsList({ inbox: { ...inbox, waiting }, failedRuns: failedJobRuns({ runs: latest, jobs }), projects: rows }),
+        needs: needsList({ inbox: { ...inbox, waiting }, failedRuns, projects: rows, dismissed }),
         errors: inbox.errors,
       });
     } catch (err) {
       res.status(500).json({ error: err?.message ?? String(err) });
     }
+  });
+
+  // POST /api/v2/runs/:id/dismiss (claude-scheduler-6ei.3) — the owner has read
+  // this failure: it leaves Today's needs list. Token only, it starts nothing.
+  // A second call keeps the first time.
+  app.post('/api/v2/runs/:id/dismiss', (req, res) => {
+    const runId = req.params.id;
+    if (!RUN_ID_RE.test(runId)) return res.status(400).json({ error: 'invalid run id' });
+    const run = getRun(db, runId);
+    if (!run) return res.status(404).json({ error: 'not found' });
+    if (run.status !== 'fail' && run.status !== 'timeout') return res.status(409).json({ error: 'run did not fail' });
+    let at = dismissedAt(db, runId);
+    if (!at) recordDismissed(db, runId, at = new Date(clock()).toISOString());
+    res.json({ ok: true, runId, at });
   });
 
   // POST /api/v2/projects/:id/beads/:beadId/hold (claude-scheduler-btv.23) —
