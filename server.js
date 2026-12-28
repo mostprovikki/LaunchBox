@@ -131,6 +131,15 @@ const clampName = (name) => {
   return n.length <= NAME_IN_DIALOG_MAX ? n : `${n.slice(0, NAME_IN_DIALOG_MAX - 1)}…`;
 };
 
+// The length at which beads.note() (lib/beads.js) cuts a note.
+const BEAD_NOTE_MAX = 4000;
+
+// "2026-12-29 14:05" in the Mac's own time zone.
+const localMinute = (d) => {
+  const two = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`;
+};
+
 function jobApprovalSentence(verb, job) {
   const bits = [`${verb} the scheduled job “${clampName(job.name)}”`];
   bits.push(job.type === 'claude'
@@ -2374,6 +2383,40 @@ export function createApp({
       res.status(out.status).json(out.body);
     } catch (err) {
       res.status(500).json({ error: err?.message ?? String(err), code: 'error' });
+    }
+  });
+
+  // POST /api/v2/projects/:id/beads/:beadId/answer (claude-scheduler-6ei.5) — the
+  // owner answers a hand-back: note the text on the bead, then retry it. Token only,
+  // like /retry. Body { runId, text }. `noted` says whether the note landed, so a
+  // refused retry is never read as a lost answer.
+  app.post('/api/v2/projects/:id/beads/:beadId/answer', async (req, res) => {
+    if (!needProjects(res)) return;
+    const beadId = req.params.beadId;
+    const { runId, text } = req.body ?? {};
+    const bad = (error) => res.status(400).json({ error, code: 'invalid' });
+    if (!BEAD_ID_RE.test(beadId)) return bad('invalid bead id');
+    if (typeof runId !== 'string' || !runId || runId.length > 128) return bad('runId must be a non-empty string of at most 128 characters');
+    if (typeof text !== 'string' || !text.trim()) return bad('text must not be empty');
+    const prefix = `Answer from the owner, ${localMinute(new Date())}: `;
+    // beads.note() silently cuts the whole note, prefix included, at this length.
+    const maxText = BEAD_NOTE_MAX - prefix.length;
+    if (text.length > maxText) return bad(`text must be at most ${maxText} characters`);
+    const project = getProject(db, req.params.id);
+    if (!project || !knownBead(db, project.id, beadId)) return res.status(404).json({ error: 'not found', code: 'not-found' });
+    // retryBead() checks this too, but only after the note would be written.
+    if (latestBeadRun(db, project.id, beadId)?.runId !== runId) {
+      return res.status(409).json({ error: 'this bead has a newer run than the one you saw', code: 'changed' });
+    }
+    let noted = false;
+    try {
+      const note = await beads.note(project, beadId, prefix + text);
+      if (!note.ok) return res.status(502).json({ error: note.reason, code: 'note-failed', busy: note.busy, noted });
+      noted = true;
+      const out = await retryBead(project.id, beadId, { runId });
+      res.status(out.status).json({ ...out.body, noted });
+    } catch (err) {
+      res.status(500).json({ error: err?.message ?? String(err), code: 'error', noted });
     }
   });
 
