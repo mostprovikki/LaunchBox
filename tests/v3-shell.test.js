@@ -116,8 +116,9 @@ async function open(hash = '', change = {}, theme = null) {
           return answer(200, world.pause);
         }
       }
-      // What Runs and Jobs ask for, see tests/v3-runs.test.js and tests/v3-jobs.test.js.
-      const own = { '/api/runs': { runs: [] }, '/api/jobs': { jobs: [] }, '/api/jobs/tokens': { byJob: {} }, '/api/extensions': { extensions: [] } }[path.split('?')[0]];
+      // What Runs, Jobs and Projects ask for, see their own tests.
+      const own = { '/api/runs': { runs: [] }, '/api/jobs': { jobs: [] }, '/api/jobs/tokens': { byJob: {} }, '/api/extensions': { extensions: [] },
+        '/api/projects': { projects: [], bd: null }, '/api/v2/inbox': { waiting: [], handedBack: [] } }[path.split('?')[0]];
       if (own) return answer(200, own);
       const key = { '/api/v2/today': 'today', '/api/v2/overview': 'overview', '/api/pause': 'pause', '/api/v2/guards': 'guards' }[path];
       assert.ok(key, `the frame asked for ${path}`);
