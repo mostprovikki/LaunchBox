@@ -3,11 +3,12 @@
 // is today-logic.js; the frame's banner says when LaunchBox does not answer.
 //
 // The frame of the page is written once and each part has its own slot, so a poll draws
-// only the part that changed. #needs is never touched here: the list of things that
-// need you owns it.
+// only the part that changed. #needs is drawn by needs.js, the list of things that need
+// you, and by nothing here.
 import { api, failureToast } from '../../v2/api.js';
 import { setNeedCount } from '../chrome.js';
 import { $, esc, ic, minuteOfDay, paintNow, put, say } from '../ui.js';
+import { createNeeds } from './needs.js';
 import { dialModel, headline, isFirstUse, nextCard, runningRows, sinceCard, spendRows } from './today-logic.js';
 
 const POLL_MS = 8000;
@@ -16,6 +17,7 @@ const CARD_MIN = 5 * 60; // the cards have the sky of five hours ago and five ho
 // The last good answers. They outlive a visit to another page, so coming back shows
 // them at once.
 const seen = { today: null, overview: null };
+const needs = createNeeds(); // outlives a visit too: a typed answer is not lost
 
 // An answer in some other shape is "nothing yet", not a page that breaks half way.
 const isToday = (r) => !!(r?.since?.counts && r.next?.fires && r.needs);
@@ -115,11 +117,12 @@ function draw(root, failed) {
     put(host, html);
   };
 
-  slot('head', today ? headline(today.needs.count, today.errors?.length) : failed ? 'This page could not be read' : 'Good morning');
+  slot('head', today ? headline(needs.count(today), today.errors?.length) : failed ? 'This page could not be read' : 'Good morning');
   slot('cards', today
     ? card(-CARD_MIN, sinceHtml(sinceCard(today.since, now))) + card(CARD_MIN, nextHtml(nextCard({ next: today.next, overview, now })))
     : failed ? '' : card(-CARD_MIN, '') + card(CARD_MIN, ''));
   slot('note', today ? unreadHtml(today.errors ?? []) : failed ? `<p>${esc(failed)}</p>` : SKELETON);
+  needs.draw(today);
   slot('dial', overview || failed ? dialHtml(dialModel(overview?.headroom))
     : '<div class="sk" style="height:172px;border-radius:50%;width:172px;margin:0 auto"></div>');
   slot('running', overview ? runningHtml(runningRows(overview, now)) : '');
@@ -129,28 +132,49 @@ function draw(root, failed) {
 
 export default function today(_, host) {
   let gone = false;
-  let reading = false;
+  let reading = null; // the read that is under way
+  let old = false; // something was done here since it began: its answer is of no use
   let failed = null; // why there is nothing to show; the last answer stays when there is one
   host.innerHTML = '<div class="today"></div>';
   const root = host.firstElementChild;
 
-  async function load() {
-    if (gone || reading) return; // a slow answer is not asked for twice
-    reading = true;
-    const [t, o] = await Promise.allSettled([api('GET', '/api/v2/today'), api('GET', '/api/v2/overview')]);
-    reading = false;
-    if (t.status === 'fulfilled' && isToday(t.value)) seen.today = t.value;
+  async function read() {
+    let t;
+    let o;
+    do {
+      old = false;
+      [t, o] = await Promise.allSettled([api('GET', '/api/v2/today'), api('GET', '/api/v2/overview')]);
+    } while (old && !gone);
+    if (old) return;
+    if (t.status === 'fulfilled' && isToday(t.value)) { seen.today = t.value; needs.fresh(); }
     if (o.status === 'fulfilled' && isOverview(o.value)) seen.overview = o.value;
     if (gone) return; // the page belongs to somebody else now
     const err = [t, o].find((r) => r.status === 'rejected')?.reason;
     const why = err ? failureToast(err) : null; // null while the banner says it already
     if (why && why !== failed && seen.today) say(why, 'err');
     failed = why;
-    if (t.status === 'fulfilled' && seen.today) setNeedCount(seen.today.needs.count);
+    if (t.status === 'fulfilled' && seen.today) setNeedCount(needs.count(seen.today));
     // While LaunchBox does not answer the page stands still: a clock that runs on
     // would say that the run does too.
     if (t.status === 'fulfilled' || o.status === 'fulfilled' || !seen.today) draw(root, failed);
   }
+
+  // A slow answer is not asked for twice.
+  function load() {
+    if (!gone) reading ??= read().finally(() => { reading = null; });
+    return reading;
+  }
+
+  const unmount = needs.mount(root, {
+    redraw() {
+      draw(root, failed);
+      if (seen.today) setNeedCount(needs.count(seen.today));
+    },
+    reload() {
+      old = !!reading;
+      return load();
+    },
+  });
 
   root.addEventListener('click', (ev) => {
     const to = ev.target.closest('[data-to]')?.dataset.to;
@@ -170,5 +194,6 @@ export default function today(_, host) {
     gone = true;
     clearInterval(timer);
     theme.disconnect();
+    unmount();
   };
 }
