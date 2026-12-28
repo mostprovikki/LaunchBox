@@ -44,7 +44,7 @@ import {
   createProjects, parseProjectConfig, rejectedConfig, CONFIG_FILE, isRefTampered, retryCapped,
   DEFAULT_POLL_SEC as BEADS_DEFAULT_POLL_SEC, POLL_FLOOR_SEC as BEADS_POLL_FLOOR_SEC,
 } from './lib/projects.js';
-import { next24hOf, sinceSummary, nextSummary, needsList, failedJobRuns, DEFAULT_SINCE_MS } from './lib/today.js';
+import { next24hOf, sinceSummary, nextSummary, needsList, failedJobRuns, dismissedAt, recordDismissed, DEFAULT_SINCE_MS } from './lib/today.js';
 import { startUninstall } from './lib/uninstall.js';
 import { createSessionIndex, readSessionImage, ROW_UUID_RE } from './lib/sessions.js';
 
@@ -125,6 +125,7 @@ const NAME_IN_DIALOG_MAX = 60;
 // A bd issue id: `<prefix>-<suffix>`, optionally `.<n>` children. Anchored so
 // nothing bd would parse as a flag or a second argument gets through.
 const BEAD_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const RUN_ID_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,127}$/;
 
 const clampName = (name) => {
   const n = String(name ?? '');
@@ -2309,6 +2310,9 @@ export function createApp({
       const latest = db.prepare(`SELECT id, jobId, status, exitCode, MAX(finishedAt) AS finishedAt FROM runs
         WHERE finishedAt IS NOT NULL AND status != 'skipped' GROUP BY jobId`).all();
 
+      const failedRuns = failedJobRuns({ runs: latest, jobs });
+      const dismissed = new Set(failedRuns.map(({ run }) => run.id).filter((id) => dismissedAt(db, id)));
+
       res.json({
         asOf: nowIso,
         since: sinceSummary({
@@ -2325,12 +2329,26 @@ export function createApp({
           }),
           readyByProject, pause: pause?.status() ?? null, budget: liveBudgetReason(policy.explain()),
         }),
-        needs: needsList({ inbox: { ...inbox, waiting }, failedRuns: failedJobRuns({ runs: latest, jobs }), projects: rows }),
+        needs: needsList({ inbox: { ...inbox, waiting }, failedRuns, projects: rows, dismissed }),
         errors: inbox.errors,
       });
     } catch (err) {
       res.status(500).json({ error: err?.message ?? String(err) });
     }
+  });
+
+  // POST /api/v2/runs/:id/dismiss (claude-scheduler-6ei.3) — the owner has read
+  // this failure: it leaves Today's needs list. Token only, it starts nothing.
+  // A second call keeps the first time.
+  app.post('/api/v2/runs/:id/dismiss', (req, res) => {
+    const runId = req.params.id;
+    if (!RUN_ID_RE.test(runId)) return res.status(400).json({ error: 'invalid run id' });
+    const run = getRun(db, runId);
+    if (!run) return res.status(404).json({ error: 'not found' });
+    if (run.status !== 'fail' && run.status !== 'timeout') return res.status(409).json({ error: 'run did not fail' });
+    let at = dismissedAt(db, runId);
+    if (!at) recordDismissed(db, runId, at = new Date(clock()).toISOString());
+    res.json({ ok: true, runId, at });
   });
 
   // POST /api/v2/projects/:id/beads/:beadId/hold (claude-scheduler-btv.23) —
