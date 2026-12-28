@@ -35,6 +35,7 @@ import { createBeads } from './lib/beads.js';
 import { localiseGraphHtml } from './lib/beads-graph.js';
 import { createWorktrees } from './lib/worktree.js';
 import { createBranches } from './lib/branches.js';
+import { branchDiff } from './lib/branch-diff.js';
 import { runHooksDir } from './lib/run-profile.js';
 import { approveGuards, guardProblem, guardStatus } from './lib/guard-files.js';
 import { noteVerdict, matchesAlways, DEFAULT_CAPS, SHADOW_NEEDED } from './lib/triage-rules.js';
@@ -2117,6 +2118,21 @@ export function createApp({
       res.json({ branches: out });
     } catch (err) {
       res.status(502).json({ error: err?.message ?? String(err) });
+    }
+  });
+
+  // What the branch changes, to read before a merge. Only reads, so approve() is not asked.
+  // Paths and patch are the branch's own text: untrusted, JSON only.
+  app.get('/api/v2/projects/:id/branches/:name/diff', async (req, res) => {
+    if (!needProjects(res) || !needBranches(res)) return;
+    const project = getProject(db, req.params.id);
+    const branch = branchName(req);
+    if (!project || !branch) return res.status(404).json({ error: 'not found' });
+    try {
+      res.json(await branchDiff(branches, project.path, branch));
+    } catch (err) {
+      const status = err?.code === 'unknown-branch' ? 404 : 502;
+      res.status(status).json({ error: err?.message ?? String(err), code: err?.code ?? null });
     }
   });
 
