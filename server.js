@@ -17,7 +17,7 @@ import {
   listProjects, getProject, getProjectByPath, createProject, updateProject, deleteProject,
   setProjectHold, setPhoneMayUnhold,
   getTriageSettings, setTriageMode, setTriageSettings, shadowResults, listTriage,
-  listLeases, listJobsByProject, avgDeltaForJob, spendRollup, tokensByJob,
+  listLeases, getLease, listJobsByProject, avgDeltaForJob, spendRollup, tokensByJob,
 } from './lib/db.js';
 import { validateJob, previewSchedule, scheduleEntries } from './lib/validate.js';
 import { loadExtensions, manifest, validateFields } from './lib/extensions.js';
@@ -34,7 +34,7 @@ import { createBurst, BURST_DEFAULTS } from './lib/burst.js';
 import { createBeads } from './lib/beads.js';
 import { localiseGraphHtml } from './lib/beads-graph.js';
 import { createWorktrees } from './lib/worktree.js';
-import { fitOf, isOneLabel } from './lib/beads.js';
+import { fitOf, isOneLabel, isSchedulerActor } from './lib/beads.js';
 import { createBranches } from './lib/branches.js';
 import { runHooksDir } from './lib/run-profile.js';
 import { approveGuards, guardProblem, guardStatus } from './lib/guard-files.js';
@@ -2232,6 +2232,16 @@ export function createApp({
     }
   });
 
+  // "projectId|beadId" -> the stranded run whose bead /release freed. The poller
+  // learns of it only at its next read of bd; until then the row would still stand
+  // there. Bound to the run: a later run that strands the bead again is new.
+  const freedRuns = new Map();
+  const strandedResolved = (projectId, beadId) => {
+    const freed = freedRuns.get(`${projectId}|${beadId}`);
+    return (!!freed && latestBeadRun(db, projectId, beadId)?.runId === freed)
+      || !!projects?.strandedResolved?.(projectId, beadId);
+  };
+
   // GET /api/v2/inbox (claude-scheduler-btv.22) — waiting to merge + handed
   // back, across every registered project. lib/inbox.js is the one definition
   // of the needs-me count; without a branches engine the count would be short
@@ -2239,7 +2249,7 @@ export function createApp({
   app.get('/api/v2/inbox', async (req, res) => {
     if (!needBranches(res)) return;
     try {
-      res.json(await inboxItems(db, { branches, readyIdsFor: projects?.readyIdsFor, strandedResolved: projects?.strandedResolved }));
+      res.json(await inboxItems(db, { branches, readyIdsFor: projects?.readyIdsFor, strandedResolved }));
     } catch (err) {
       res.status(500).json({ error: err?.message ?? String(err) });
     }
@@ -2289,7 +2299,7 @@ export function createApp({
   app.get('/api/v2/today', async (req, res) => {
     if (!needBranches(res)) return;
     try {
-      const inbox = await inboxItems(db, { branches, readyIdsFor: projects?.readyIdsFor, strandedResolved: projects?.strandedResolved });
+      const inbox = await inboxItems(db, { branches, readyIdsFor: projects?.readyIdsFor, strandedResolved });
       const registered = listProjects(db);
       const waiting = await withGates(inbox.waiting, new Map(registered.map((p) => [p.id, p])));
 
@@ -2492,6 +2502,51 @@ export function createApp({
         if (!out.ok) return bdFailed(res, out);
       }
       res.json({ ok: true, projectId: project.id, beadId, given: on });
+    } catch (err) {
+      bdFailed(res, err);
+    }
+  });
+
+  // POST /api/v2/projects/:id/beads/:beadId/release (claude-scheduler-6ei.7): hand
+  // back a bead whose run died holding the claim. Body { runId }: the stranded run
+  // the owner saw. Token only, like /retry: it starts nothing itself. beads.release()
+  // may only ever undo our own claim, so everything is checked before it.
+  app.post('/api/v2/projects/:id/beads/:beadId/release', async (req, res) => {
+    if (!needProjects(res)) return;
+    const beadId = req.params.beadId;
+    const runId = req.body?.runId;
+    const refuse = (status, code, error) => res.status(status).json({ error, code });
+    if (!BEAD_ID_RE.test(beadId)) return refuse(400, 'invalid', 'invalid bead id');
+    if (typeof runId !== 'string' || !runId || runId.length > 128) return refuse(400, 'invalid', 'runId must be a non-empty string of at most 128 characters');
+    const project = getProject(db, req.params.id);
+    if (!project || !knownBead(db, project.id, beadId)) return refuse(404, 'not-found', 'not found');
+    // What our own rows say against it, or null.
+    const blocked = () => {
+      const latest = latestBeadRun(db, project.id, beadId);
+      if (latest?.runId !== runId) return ['changed', 'this bead has a newer run than the one you saw'];
+      if (latest.beadOutcome !== 'stranded') return ['not-stranded', 'this bead is not stuck'];
+      const live = ['running', 'queued'].some((status) => listRuns(db, { status, limit: 500 }).some((r) => {
+        const params = getJob(db, r.jobId)?.params;
+        return params?._projectId === project.id && params._beadId === beadId;
+      }));
+      if (live || getLease(db, project.id, beadId)?.state === 'held') return ['running', 'this bead still belongs to a run'];
+      return null;
+    };
+    try {
+      const before = blocked();
+      if (before) return refuse(409, ...before);
+      const bead = await beads.get(project, beadId);
+      if (!bead) return refuse(404, 'not-found', 'not found');
+      if (!isSchedulerActor(bead.assignee)) return refuse(409, 'not-ours', `this bead is held by ${bead.assignee ?? 'nobody'}, not by LaunchBox`);
+      // A closed bead keeps its assignee, and release() would reopen it.
+      if (bead.status !== 'in_progress' && bead.status !== 'open') return refuse(409, 'not-claimed', `this bead is ${bead.status}, not in progress`);
+      // Again: a run may have taken the bead while bd was read.
+      const meanwhile = blocked();
+      if (meanwhile) return refuse(409, ...meanwhile);
+      const out = await beads.release(project, beadId);
+      if (!out.ok) return bdFailed(res, out);
+      freedRuns.set(`${project.id}|${beadId}`, runId);
+      res.json({ ok: true, projectId: project.id, beadId });
     } catch (err) {
       bdFailed(res, err);
     }
