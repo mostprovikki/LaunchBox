@@ -3,11 +3,12 @@ import { onAuthState } from '../v2/api.js';
 import { registerRoute, startRouter, captureTokenFromHash, onRoute } from './router.js';
 import { PAGES, mountChrome, offReason, setRoute } from './chrome.js';
 import { disableMutatingControls, mountTip, setDisabledReason } from './ui.js';
+import jobs from './pages/jobs.js';
 import runs from './pages/runs.js';
 import today from './pages/today.js';
 
 // A page that is not built yet says its name and where the work can be done today.
-const BUILT = { today, runs };
+const BUILT = { today, runs, jobs };
 const notBuilt = (key, label) => (_, host) => {
   host.innerHTML = `<div class="today"><h1>${label}</h1><p class="dim">This page is not ready yet. <a href="/#${key}">Open ${label} in the present version</a></p></div>`;
 };
