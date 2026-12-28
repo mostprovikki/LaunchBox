@@ -116,6 +116,9 @@ async function open(hash = '', change = {}, theme = null) {
           return answer(200, world.pause);
         }
       }
+      // The Runs page's own, see tests/v3-runs.test.js.
+      const own = { '/api/runs': { runs: [] }, '/api/jobs': { jobs: [] }, '/api/extensions': { extensions: [] } }[path.split('?')[0]];
+      if (own) return answer(200, own);
       const key = { '/api/v2/today': 'today', '/api/v2/overview': 'overview', '/api/pause': 'pause', '/api/v2/guards': 'guards' }[path];
       assert.ok(key, `the frame asked for ${path}`);
       return world[key] == null ? answer(500, { error: 'no answer' }) : answer(200, world[key]);
