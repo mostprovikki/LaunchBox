@@ -82,6 +82,9 @@ async function bootSandbox(sb) {
   process.env.CS_DATA = dataDir;
   const { ensureDirs } = await import(`file://${join(REPO, 'lib/paths.js')}`);
   ensureDirs();
+  // A sandbox starts with LaunchBox's limits approved, or its banner covers every page.
+  const guard = await import(`file://${join(REPO, 'lib/guard-files.js')}`);
+  guard.approveGuards(guard.guardStatus().digest);
   const sessionsRoot = await buildFixtureSessions(log);
   made.push(sessionsRoot);
 

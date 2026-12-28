@@ -7,7 +7,7 @@
 // — wave-2 agents and the E1 QA gate key off them; do not rename.
 
 import {
-  api, onAuthState, getAuthState, FAILURE_COPY, failureToast, degradedReason,
+  api, onAuthState, getAuthState, FAILURE_COPY, failureToast, degradedReason, guardedSubmit,
 } from './api.js';
 import { el, iconBtn, setDisabledReason, toast } from './ui.js';
 import { usageChips } from './usage-chips.js';
@@ -130,6 +130,7 @@ function svgNode(html) {
 }
 
 let pauseState = null;
+let guardState = null; // GET /api/v2/guards
 let usageState = null;
 let runningCount = 0;
 let awakeState = null;
@@ -375,10 +376,37 @@ function renderChips() {
   });
 }
 
+// LaunchBox's own limits changed (lib/guard-files.js): no bead starts until the owner approves.
+// Kept while nothing changed, so the 15 s poll does not take focus off the button.
+function renderGuardBanner(banner) {
+  const key = `guards:${guardState.digest}`;
+  if (banner.dataset.shows === key) return;
+  const files = guardState.changed ?? [];
+  const more = files.length > 3 ? ` and ${files.length - 3} more` : '';
+  const btn = el('button', { type: 'button', class: 'btn', 'data-mutating': true, 'data-act': 'approve-guards' }, 'Approve');
+  btn.addEventListener('click', () => guardedSubmit(btn, async () => {
+    guardState = await api('POST', '/api/v2/guards/approve', { digest: guardState.digest });
+    renderBanner();
+  }, toast).then(poll));
+  banner.className = 'appbanner appbanner--warn';
+  banner.innerHTML = '';
+  banner.appendChild(el('span', {}, [
+    el('b', {}, 'No bead can start.'),
+    ...(guardState.approvedAt
+      ? [' LaunchBox’s own limits changed since you approved them: ', el('span', { class: 'mono' }, files.slice(0, 3).join(', ')), `${more}. If you did not expect that, look at the change first.`]
+      : [' LaunchBox’s own limits (what a bead may read, change and merge) need your approval once.']),
+  ]));
+  banner.appendChild(el('span', { class: 'appbanner__act' }, btn));
+  banner.dataset.shows = key;
+  banner.hidden = false;
+}
+
 function renderBanner() {
   const banner = document.getElementById('v2-banner');
   if (!banner) return;
   const reason = getAuthState();
+  if (!reason && guardState?.ok === false) { renderGuardBanner(banner); return; }
+  delete banner.dataset.shows;
 
   if (reason === 'unreachable') {
     banner.className = 'appbanner appbanner--bad';
@@ -418,13 +446,15 @@ function renderBanner() {
 }
 
 async function poll() {
-  const [usage, pause, runs, awake, inbox] = await Promise.allSettled([
+  const [usage, pause, runs, awake, inbox, guards] = await Promise.allSettled([
     api('GET', '/api/usage'),
     api('GET', '/api/pause'),
     api('GET', '/api/runs?limit=100'),
     api('GET', '/api/awake'),
     api('GET', '/api/v2/inbox'),
+    api('GET', '/api/v2/guards'),
   ]);
+  if (guards.status === 'fulfilled') guardState = guards.value;
   // A failed read keeps the last count: an unreachable daemon has its banner,
   // and blanking the badge would claim nothing needs you.
   if (inbox.status === 'fulfilled') setInboxCount(inbox.value?.count);

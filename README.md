@@ -76,12 +76,19 @@ Four layers, smallest first:
    browser extension, and what protects you if the port is ever exposed by accident — a container
    forward, an `ssh -R`, a VPN misconfig.
 
-On top of that, six **high-power actions** additionally require Touch ID or your login password:
-creating or editing a job, activating a project, `POST /api/cleanup`, `POST /api/uninstall`, and
-**any change to `claudePath` or `bdPath`** — those name executables, so repointing one would make
-every existing job run a different binary without creating a job at all. Approving one job opens a
-5-minute window for further job edits; cleanup, uninstall, activation and the executable settings
-never ride that window, because a grace window is also an attack window.
+On top of that, these **high-power actions** additionally require Touch ID or your login password:
+creating or editing a job, activating a project, merging or discarding a bead branch, approving
+changed limits (below), `POST /api/cleanup`, `POST /api/uninstall`, and **any change to
+`claudePath` or `bdPath`** — those name executables, so repointing one would make every existing
+job run a different binary without creating a job at all. Approving one job opens a 5-minute window
+for further job edits; none of the others ever ride that window, because a grace window is also an
+attack window.
+
+**LaunchBox's own limits are locked** (`lib/guard-files.js`). What a bead run may read, change and
+merge is decided by code in this repo, and this repo's own beads run under it. So a bead run cannot
+write those files or their tests, LaunchBox does not merge a branch that changes one (review it and
+merge it by hand), and no bead starts until you approve the change with Touch ID. A new install and
+any update that changes these files asks once, in a bar at the top of the page.
 
 What this deliberately does **not** defend against: code already running as you. Such code can run
 your command directly instead of asking the scheduler to schedule it, so gating the API buys little

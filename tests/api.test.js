@@ -16,6 +16,7 @@ import {
 import { createBeads } from '../lib/beads.js';
 import { createProjects, parseProjectConfig } from '../lib/projects.js';
 import { installRunHooks } from '../lib/run-profile.js';
+import { approveGuards, guardStatus } from '../lib/guard-files.js';
 import { createSessionIndex } from '../lib/sessions.js';
 import { createRunner } from '../lib/runner.js';
 import { createScheduler } from '../lib/scheduler.js';
@@ -1787,6 +1788,7 @@ test('DELETE clears the bead job rows it materialised rather than orphaning them
     name: 'repo', path: '/repo', state: 'active', config: PROJECT_CONFIG, beadsDir: '/repo/.beads',
   });
   installRunHooks(proj);
+  approveGuards(guardStatus().digest);
 
   let r = await req(p.base(), 'POST', `/api/projects/${proj.id}/poll`);
   assert.equal(r.status, 200);
@@ -2646,6 +2648,7 @@ test('Run again now on a bead run starts the bead through the poller when retry-
   t.after(() => p.close());
   const project = createProject(p.db, { name: 'repo', path: '/repo', state: 'active', config: PROJECT_CONFIG, beadsDir: '/repo/.beads' });
   installRunHooks(project);
+  approveGuards(guardStatus().digest);
   const bead = beadJobWithHandBack(p.db, project);
   const r = await req(p.base(), 'POST', `/api/jobs/${bead.id}/run`);
   assert.equal(r.status, 202, JSON.stringify(r.body));

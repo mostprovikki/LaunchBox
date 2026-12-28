@@ -10,11 +10,20 @@ import { dataDir } from '../lib/paths.js';
 import { join } from 'node:path';
 import { resumeShellCommand } from '../extensions/claude/index.js';
 import { runHooksDir, installRunHooks } from '../lib/run-profile.js';
+import { approveGuards, guardStatus } from '../lib/guard-files.js';
 
 // A fresh data dir with project p1's trusted hooks in it, as activation leaves it.
 function beadData() {
   tmpData();
   installRunHooks({ id: 'p1', path: tmpDir('cs-repo-') });
+  approveGuards(guardStatus().digest);
+}
+
+// A fresh data dir in which the owner has approved LaunchBox's limits: a reviewer run needs that too.
+function sealedData() {
+  const dir = tmpData();
+  approveGuards(guardStatus().digest);
+  return dir;
 }
 
 // What materialise (lib/projects.js) puts on a bead job's params.
@@ -240,7 +249,7 @@ const triageSetting = (k, d) => d;
 const flagValue = (args, flag) => args[args.indexOf(flag) + 1];
 
 test("a triage run gets Read, Glob and Grep only, under dontAsk, restricted, with no MCP", () => {
-  tmpData();
+  sealedData();
   const claude = extensions.get('claude');
   const { args, envMode } = claude.command(triageJob(), { setting: triageSetting });
   assert.ok(args.includes('--restricted'));
@@ -253,7 +262,7 @@ test("a triage run gets Read, Glob and Grep only, under dontAsk, restricted, wit
 });
 
 test("a triage run may read only inside its worktree", () => {
-  tmpData();
+  sealedData();
   const claude = extensions.get('claude');
   const job = triageJob();
   const { args } = claude.command(job, { setting: triageSetting });
@@ -265,7 +274,7 @@ test("a triage run may read only inside its worktree", () => {
 });
 
 test("a triage run's sandbox allows no writes and no network, and denies the data dir and ~/.frontdesk", () => {
-  tmpData();
+  sealedData();
   const claude = extensions.get('claude');
   const job = triageJob();
   const { args } = claude.command(job, { setting: triageSetting });
@@ -284,7 +293,7 @@ test("a triage run's sandbox allows no writes and no network, and denies the dat
 });
 
 test("a triage job missing its project path or tip throws instead of running unconfined", () => {
-  tmpData();
+  sealedData();
   const claude = extensions.get('claude');
   assert.throws(() => claude.command(triageJob({}, { _projectPath: '' }), { setting: triageSetting }), /_projectPath/);
   assert.throws(() => claude.command(triageJob({}, { _commonDir: undefined }), { setting: triageSetting }), /_commonDir/);
@@ -295,14 +304,14 @@ test("a triage job missing its project path or tip throws instead of running unc
 });
 
 test("a job marked triage that also names a bead throws", () => {
-  tmpData();
+  sealedData();
   const claude = extensions.get('claude');
   assert.throws(() => claude.command(triageJob({}, { _beadId: 'sp-1' }), { setting: triageSetting }), /_beadId/);
   assert.throws(() => claude.command(triageJob({}, { _beadId: undefined }), { setting: triageSetting }), /_beadId/);
 });
 
 test("a triage job with permMode auto still gets no skip-permissions flag", () => {
-  tmpData();
+  sealedData();
   const claude = extensions.get('claude');
   const { args } = claude.command(triageJob({}, { permMode: 'auto', extraArgs: '--dangerously-skip-permissions' }), { setting: triageSetting });
   assert.equal(args.includes('--dangerously-skip-permissions'), false);
@@ -310,7 +319,7 @@ test("a triage job with permMode auto still gets no skip-permissions flag", () =
 });
 
 test("a triage run under the data dir can read its worktree and nothing else there", () => {
-  const data = realpathSync(tmpData());
+  const data = realpathSync(sealedData());
   writeFileSync(join(data, 'token'), 'secret');
   mkdirSync(join(data, 'logs')); writeFileSync(join(data, 'logs', 'a.log'), 'x');
   mkdirSync(join(data, 'worktrees', 'mine'), { recursive: true });
@@ -330,7 +339,7 @@ test("a triage run under the data dir can read its worktree and nothing else the
 });
 
 test("a triage run outside the data dir keeps the whole data dir unreadable", () => {
-  const data = realpathSync(tmpData());
+  const data = realpathSync(sealedData());
   const claude = extensions.get('claude');
   const { args } = claude.command(triageJob(), { setting: triageSetting });
   const deny = JSON.parse(flagValue(args, '--settings')).permissions.deny;
@@ -338,7 +347,7 @@ test("a triage run outside the data dir keeps the whole data dir unreadable", ()
 });
 
 test("a reviewer is never given the data dir itself as its worktree", () => {
-  const data = tmpData();
+  const data = sealedData();
   const claude = extensions.get('claude');
   assert.throws(() => claude.command(triageJob({ cwd: data }), { setting: triageSetting }), /data dir/);
 });

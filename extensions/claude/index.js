@@ -5,6 +5,7 @@ import { splitArgs } from '../../lib/validate.js';
 import { dataDir } from '../../lib/paths.js';
 import { BD_RUN_ACTOR } from '../../lib/beads.js';
 import { allowedTools, beadRunEnv, runSettings, triageSettings, triageAllowedTools, writeRunGitConfig, runHooksDir, shq } from '../../lib/run-profile.js';
+import { guardProblem } from '../../lib/guard-files.js';
 import { createFormatter } from './formatter.js';
 
 // A job LaunchBox made from a bead (lib/projects.js) runs unattended.
@@ -20,6 +21,13 @@ export function isTriageRun(params) {
 
 export const TRIAGE_TOOLS = ['Read', 'Glob', 'Grep'];
 
+// The seal (lib/guard-files.js): no unattended run starts under limits the owner has not approved.
+// Here and not only in lib/projects.js, which bead runs may edit.
+function requireApprovedGuards() {
+  const why = guardProblem();
+  if (why) throw new Error(why);
+}
+
 const nonEmpty = (v) => typeof v === 'string' && v.length > 0;
 
 function triageRun(job, args) {
@@ -29,6 +37,7 @@ function triageRun(job, args) {
     if (!nonEmpty(v)) throw new Error(`triage run has no ${k}; refusing to run it unconfined`);
   }
   if ('_beadId' in p) throw new Error('a triage run must not name a bead (_beadId); refusing to run it');
+  requireApprovedGuards();
   // No extraArgs and no permMode: a reviewer's confinement is not configurable.
   args.push('--restricted', '--strict-mcp-config', '--tools', TRIAGE_TOOLS.join(' '),
     '--permission-mode', 'dontAsk',
@@ -58,6 +67,7 @@ function beadRun(job, args) {
   if (!existsSync(join(hooks, 'commit-msg'))) {
     throw new Error(`project ${p._projectId} has no trusted run hooks; pause and re-activate it`);
   }
+  requireApprovedGuards();
   const mode = BEAD_MODE[p.permMode] ?? 'dontAsk';
   const ctx = {
     permMode: p.permMode, cwd: job.cwd, projectPath: p._projectPath, commonDir: p._commonDir,

@@ -174,6 +174,9 @@ async function main() {
   const { openDb, setSetting } = await import(`file://${join(REPO, 'lib/db.js')}`);
   const { ensureDirs, dbPath } = await import(`file://${join(REPO, 'lib/paths.js')}`);
   ensureDirs();
+  // A sandbox starts with LaunchBox's limits approved, or its banner covers every page.
+  const guard = await import(`file://${join(REPO, 'lib/guard-files.js')}`);
+  guard.approveGuards(guard.guardStatus().digest);
   {
     const db = openDb(dbPath());
     setSetting(db, 'claudePath', fakeClaude);

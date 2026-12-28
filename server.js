@@ -36,6 +36,7 @@ import { localiseGraphHtml } from './lib/beads-graph.js';
 import { createWorktrees } from './lib/worktree.js';
 import { createBranches } from './lib/branches.js';
 import { runHooksDir } from './lib/run-profile.js';
+import { approveGuards, guardProblem, guardStatus } from './lib/guard-files.js';
 import { noteVerdict, matchesAlways, DEFAULT_CAPS, SHADOW_NEEDED } from './lib/triage-rules.js';
 import { createTriage } from './lib/triage.js';
 import { inboxItems, recordHold, knownBead, latestBeadRun, HOLD_DAYS, triageForTip, triageView, beadTitles } from './lib/inbox.js';
@@ -2198,7 +2199,7 @@ export function createApp({
         return res.status(409).json({
           code: 'sensitive-paths',
           paths,
-          error: `this branch changes files that run code on your machine (${paths.join(', ')}); review and merge it by hand`,
+          error: `this branch changes files that run code on your machine or set LaunchBox's own limits (${paths.join(', ')}); review and merge it by hand`,
         });
       }
     }
@@ -2226,8 +2227,34 @@ export function createApp({
       res.json(await branches.mergeFastForward(project.path, branch));
     } catch (err) {
       const status = err?.code === 'unknown-branch' ? 404
-        : (err?.code === 'dirty' || err?.code === 'not-ff') ? 409 : 502;
+        : ['dirty', 'not-ff', 'guard-files'].includes(err?.code) ? 409 : 502;
       res.status(status).json({ error: err?.message ?? String(err), code: err?.code ?? null });
+    }
+  });
+
+  // The seal on LaunchBox's own limits (lib/guard-files.js, claude-scheduler-2g5). While it does
+  // not match, no bead or reviewer run starts.
+  app.get('/api/v2/guards', (req, res) => {
+    res.json(guardStatus());
+  });
+
+  app.post('/api/v2/guards/approve', async (req, res) => {
+    const seen = guardStatus();
+    if (seen.ok) return res.json(seen);
+    // The digest is what the page showed. Files that moved since are not what the owner read.
+    if (req.body?.digest !== seen.digest) {
+      return res.status(409).json({ code: 'guards-changed', error: 'the files changed since this page showed them; look again' });
+    }
+    const what = seen.changed.length ? seen.changed.join(', ') : 'all of them, for the first time';
+    if (!await approve(req, res, {
+      action: 'guards.approve',
+      detail: `run beads under LaunchBox's changed limits: ${what}`,
+      grace: false,
+    })) return;
+    try {
+      res.json(approveGuards(seen.digest));
+    } catch (err) {
+      res.status(err?.code === 'guards-changed' ? 409 : 500).json({ error: err?.message ?? String(err), code: err?.code ?? null });
     }
   });
 
@@ -2765,8 +2792,10 @@ export async function main() {
   const worktrees = createWorktrees();
   // The review queue's list/merge/delete over scheduler/* bead branches.
   const branches = createBranches();
-  const projects = createProjects({ db, beads, runner, worktrees, pause, branches });
+  const projects = createProjects({ db, beads, runner, worktrees, pause, branches, guards: guardProblem });
   projectsRef = projects;
+  const unapproved = guardProblem();
+  if (unapproved) console.warn(`guards: ${unapproved} — no bead run starts until then`);
   const triage = createTriage({ db, beads, branches, runner, pause, intervalMs: projects.pollSec() * 1000 });
   wireTriage({ projects, triage });
   projects.events.on('change', () => awake.refresh());
