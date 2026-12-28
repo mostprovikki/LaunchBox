@@ -68,8 +68,9 @@ const HTML = readFileSync(join(PUBLIC, 'v3', 'index.html'), 'utf8');
 const THEME = readFileSync(join(PUBLIC, 'v3', 'assets', 'theme.js'), 'utf8');
 const TOKEN = 'a'.repeat(64);
 
-let polls = [];
-globalThis.setInterval = (fn) => { polls.push(fn); return 0; };
+// The frame asks every 15 s. A page has a timer of its own, which no test here ticks.
+let framePoll = null;
+globalThis.setInterval = (fn, ms) => { if (ms === 15_000) framePoll = fn; return 0; };
 const tick = (ms = 15) => new Promise((r) => setTimeout(r, ms));
 
 const at = (h, m = 0, days = 0) => { const d = new Date(); d.setHours(h, m, 0, 0); d.setDate(d.getDate() + days); return d.toISOString(); };
@@ -103,6 +104,7 @@ async function open(hash = '', change = {}, theme = null) {
       if (world.down) throw new Error('down');
       const answer = (status, body) => ({ ok: status < 400, status, text: async () => JSON.stringify(body) });
       if (world.signedOut) return answer(401, { error: 'no', code: 'token_invalid' });
+      if (path === '/api/v2/visits') return answer(200, {}); // Today's own, see tests/v3-today.test.js
       if (init.method !== 'GET') {
         const sent = { method: init.method, path, body: JSON.parse(init.body) };
         world.sent.push(sent);
@@ -130,7 +132,7 @@ async function open(hash = '', change = {}, theme = null) {
   } else {
     document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape' }));
     window.dispatchEvent(new window.Event('hashchange'));
-    polls.at(-1)();
+    framePoll();
   }
   await tick();
 }
@@ -138,7 +140,9 @@ const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
 const words = (s) => $(s).textContent.replace(/\s+/g, ' ').trim();
 const click = async (node) => { assert.ok(node, 'the control is there'); node.click(); await tick(); };
-const poll = async () => { polls.at(-1)(); await tick(); };
+const poll = async () => { framePoll(); await tick(); };
+// Today opens with the answer, not with its name.
+const pageName = () => ($('#page #t-head') ? 'Today' : $('h1').textContent);
 const go = async (hash) => { location.hash = hash; await tick(); };
 
 test('a cold address with the key: it is stored, removed, and sent with the first request', async () => {
@@ -170,7 +174,7 @@ test('each page says its own name, and the side bar and the title follow', async
   await open();
   for (const [hash, name] of [['#runs', 'Runs'], ['#jobs', 'Jobs'], ['#projects', 'Projects'], ['#sessions', 'Sessions'], ['#settings', 'Settings'], ['#today', 'Today']]) {
     await go(hash);
-    assert.equal($('h1').textContent, name);
+    assert.equal(pageName(), name);
     assert.deepEqual($$('#side [aria-current="page"]').map((a) => a.getAttribute('href')), [hash]);
     assert.ok(document.title.startsWith(name));
     assert.equal($('#main').className, name === 'Today' ? 'day' : 'striped');
@@ -195,7 +199,7 @@ test('old addresses and unknown ones', async () => {
   assert.equal(parseHash('#runs?job=j1').query.get('job'), 'j1');
   for (const [hash, name] of [['#project/p1', 'Projects'], ['#session/s1', 'Sessions'], ['#review/p1', 'Today'], ['#inbox', 'Today']]) {
     await go(hash);
-    assert.equal($('h1').textContent, name, hash);
+    assert.equal(pageName(), name, hash);
   }
 });
 
@@ -218,7 +222,7 @@ test('a page is told when the reader leaves it, also when it was still loading',
 
 test('the budget is on every page but Today, and an unknown one is not 0%', async () => {
   await open('#today');
-  assert.equal($('.bud'), null);
+  assert.equal($('#side .bud'), null);
   await go('#runs');
   assert.equal(words('.bud'), '5-hour window40%This week20%');
   assert.equal($('.bud .meter i').style.width, '40%');

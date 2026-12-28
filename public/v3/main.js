@@ -3,13 +3,14 @@ import { onAuthState } from '../v2/api.js';
 import { registerRoute, startRouter, captureTokenFromHash, onRoute } from './router.js';
 import { PAGES, mountChrome, offReason, setRoute } from './chrome.js';
 import { disableMutatingControls, mountTip, setDisabledReason } from './ui.js';
+import today from './pages/today.js';
 
 // A page that is not built yet says its name and where the work can be done today.
-const V2_NAME = { today: 'overview' };
+const BUILT = { today };
 const notBuilt = (key, label) => (_, host) => {
-  host.innerHTML = `<div class="today"><h1>${label}</h1><p class="dim">This page is not ready yet. <a href="/#${V2_NAME[key] ?? key}">Open ${label} in the present version</a></p></div>`;
+  host.innerHTML = `<div class="today"><h1>${label}</h1><p class="dim">This page is not ready yet. <a href="/#${key}">Open ${label} in the present version</a></p></div>`;
 };
-for (const [key, label] of PAGES) registerRoute(key, notBuilt(key, label));
+for (const [key, label] of PAGES) registerRoute(key, BUILT[key] ?? notBuilt(key, label));
 
 // While LaunchBox does not answer, everything marked data-mutating is off and says
 // why. The mark is all a page has to add: the observer catches what is drawn later.
