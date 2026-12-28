@@ -19,7 +19,7 @@ import {
   getTriageSettings, setTriageMode, setTriageSettings, shadowResults, listTriage,
   listLeases, listJobsByProject, avgDeltaForJob, spendRollup, tokensByJob,
 } from './lib/db.js';
-import { validateJob, previewSchedule, scheduleEntries, hasAfterReset } from './lib/validate.js';
+import { validateJob, previewSchedule, scheduleEntries } from './lib/validate.js';
 import { loadExtensions, manifest, validateFields } from './lib/extensions.js';
 import { createRunner, DEFAULT_SOFT_GRACE_MS } from './lib/runner.js';
 import { createScheduler } from './lib/scheduler.js';
@@ -41,9 +41,10 @@ import { noteVerdict, matchesAlways, DEFAULT_CAPS, SHADOW_NEEDED } from './lib/t
 import { createTriage } from './lib/triage.js';
 import { inboxItems, recordHold, knownBead, latestBeadRun, HOLD_DAYS, triageForTip, triageView, beadTitles } from './lib/inbox.js';
 import {
-  createProjects, parseProjectConfig, rejectedConfig, CONFIG_FILE, isRefTampered,
+  createProjects, parseProjectConfig, rejectedConfig, CONFIG_FILE, isRefTampered, retryCapped,
   DEFAULT_POLL_SEC as BEADS_DEFAULT_POLL_SEC, POLL_FLOOR_SEC as BEADS_POLL_FLOOR_SEC,
 } from './lib/projects.js';
+import { next24hOf, sinceSummary, nextSummary, needsList, failedJobRuns, DEFAULT_SINCE_MS } from './lib/today.js';
 import { startUninstall } from './lib/uninstall.js';
 import { createSessionIndex, readSessionImage, ROW_UUID_RE } from './lib/sessions.js';
 
@@ -1654,7 +1655,6 @@ export function createApp({
   // it's history, which the Runs tab already covers.
   const NEEDS_ATTENTION_LOOKBACK_MS = 48 * 3600_000;
   const TODAY_STATUSES = ['ok', 'fail', 'timeout', 'skipped', 'killed', 'stopped'];
-  const NEXT24H_HORIZON_MS = 24 * 3600_000;
 
   app.get('/api/v2/overview', async (req, res) => {
     const nowIso = new Date().toISOString();
@@ -1708,11 +1708,6 @@ export function createApp({
 
     const jobs = listJobs(db);
     const jobById = new Map(jobs.map((j) => [j.id, j]));
-    const explainCache = new Map();
-    const budgetFor = (job) => {
-      if (!explainCache.has(job.id)) explainCache.set(job.id, policy.explain(job));
-      return explainCache.get(job.id);
-    };
 
     // ---- needs attention ----------------------------------------------------
     // Every item's reason is inline, structured data (REVIEW.md's single best
@@ -1773,63 +1768,13 @@ export function createApp({
     }
 
     // ---- next 24 hours ------------------------------------------------------
-    // Fire times computed exclusively through previewSchedule (lib/validate.js)
-    // — the scheduler's own parser — so this can never drift from what actually
-    // fires (the "preview said 11:50, fired 11:47" bug the plan calls out).
-    const liveWindows = windows();
-    const fires = [];
-    const beyond = [];
-    let disabledNeverFireCount = 0;
-    const pauseMode = pause?.mode() ?? 'off';
-    const pauseBlocking = pauseMode !== 'off';
-    for (const job of jobs) {
-      if (!job.enabled) { disabledNeverFireCount++; continue; }
-      let preview;
-      try {
-        preview = previewSchedule(job.schedule, 1, { windows: liveWindows, jobId: job.id });
-      } catch {
-        continue; // a schedule that no longer validates — surfaced on the Jobs tab, not here
-      }
-      const at = preview.next[0] ?? null;
-      if (!at && !preview.unknown) continue; // nothing left to fire (e.g. a spent once-entry)
-      const budgetExplain = budgetFor(job);
-      const budgetBlocked = !!budgetExplain.blocked;
-      const entry = {
-        jobId: job.id, jobName: job.name, type: job.type,
-        schedule: job.schedule,
-        at, unknown: preview.unknown && !at,
-        anchoredToReset: hasAfterReset(job.schedule),
-        // Per-fire admission (REVIEW.md #1): the UI must never guess this —
-        // `pause.blocksSchedule()`-equivalent and the budget guard's own
-        // `explain(job)` are both reused verbatim, not re-implemented.
-        admitted: !pauseBlocking && !budgetBlocked,
-        blockedBy: {
-          pause: pauseBlocking ? { mode: pauseMode } : null,
-          // Live path: the guard's own structured reason, read as data. Never
-          // decodeReason() here — that parses prose, and this reason has never
-          // been prose by the time it reaches us.
-          budget: liveBudgetReason(budgetExplain),
-        },
-      };
-      if (at && new Date(at).getTime() - nowMs <= NEXT24H_HORIZON_MS) fires.push(entry);
-      else if (at) beyond.push(entry);
-      else fires.push(entry); // unknown afterReset time — still due, just not resolvable yet
-    }
-    const byAt = (a, b) => (a.at ?? '9999').localeCompare(b.at ?? '9999');
-    fires.sort(byAt);
-    beyond.sort(byAt);
-
-    const next24h = {
-      asOf: nowIso,
-      pauseMode,
-      // The Next-24h panel still lists fires while paused; every one comes back
-      // flagged `admitted: false` with the mode named, rather than the UI having
-      // to infer suppression from the banner alone.
-      suppressedByPause: pauseBlocking,
-      fires,
-      beyond,
-      disabledNeverFireCount,
-    };
+    const next24h = next24hOf({
+      jobs, windows: windows(), pauseMode: pause?.mode() ?? 'off', nowIso, nowMs,
+      budgetFor: (job) => {
+        const budgetExplain = policy.explain(job);
+        return { blocked: !!budgetExplain.blocked, budget: liveBudgetReason(budgetExplain) };
+      },
+    });
 
     // ---- running now --------------------------------------------------------
     const runningRows = listRuns(db, { status: 'running', limit: 50 });
@@ -2285,6 +2230,104 @@ export function createApp({
     if (!needBranches(res)) return;
     try {
       res.json(await inboxItems(db, { branches, readyIdsFor: projects?.readyIdsFor, strandedResolved: projects?.strandedResolved }));
+    } catch (err) {
+      res.status(500).json({ error: err?.message ?? String(err) });
+    }
+  });
+
+  // GET /api/v2/today (claude-scheduler-6ei.2) — the v3 Today page in one
+  // answer. This route only reads; the rules are lib/today.js, and what waits or
+  // was handed back is inboxItems(), so Today and the Inbox cannot disagree.
+  //
+  // The gates verdict is the one fact that costs a `bd` call per branch. It is
+  // remembered for the tip and the run it was read at, a few minutes at most
+  // (a person can edit notes). One project's beads are read one at a time, and
+  // the first failure ends that project's reads: a locked database makes every
+  // call wait out its whole timeout.
+  const GATES_TTL_MS = 5 * 60_000;
+  let gatesSeen = new Map();
+  async function withGates(waiting, projectById) {
+    const next = new Map();
+    const byProject = Map.groupBy(waiting, (w) => w.projectId);
+    const lists = await Promise.all([...byProject].map(async ([projectId, rows]) => {
+      const out = [];
+      let failed = null;
+      for (const w of rows) {
+        const last = w.beadId ? latestBeadRun(db, projectId, w.beadId) : null;
+        const row = { ...w, at: last?.finishedAt ?? null, gates: null, gatesError: null };
+        out.push(row);
+        if (!beads || !w.beadId || !BEAD_ID_RE.test(w.beadId)) continue;
+        const key = JSON.stringify([projectId, w.branch, w.tipSha, last?.runId ?? null]);
+        let seen = gatesSeen.get(key);
+        if (!seen || clock() - seen.readAt > GATES_TTL_MS) {
+          seen = null;
+          if (!failed) {
+            try {
+              const bead = await beads.get(projectById.get(projectId), w.beadId);
+              seen = { gates: noteVerdict(bead?.notes).gates, readAt: clock() };
+            } catch (err) { failed = err?.message ?? String(err); }
+          }
+        }
+        if (seen) { next.set(key, seen); row.gates = seen.gates; } else row.gatesError = failed;
+      }
+      return out;
+    }));
+    gatesSeen = next;
+    return lists.flat();
+  }
+
+  app.get('/api/v2/today', async (req, res) => {
+    if (!needBranches(res)) return;
+    try {
+      const inbox = await inboxItems(db, { branches, readyIdsFor: projects?.readyIdsFor, strandedResolved: projects?.strandedResolved });
+      const registered = listProjects(db);
+      const waiting = await withGates(inbox.waiting, new Map(registered.map((p) => [p.id, p])));
+
+      const nowMs = clock();
+      const nowIso = new Date(nowMs).toISOString();
+      const jobs = listJobs(db);
+      const rows = registered.map((p) => {
+        const { config } = parseProjectConfig(p.config ?? {});
+        return {
+          id: p.id, name: p.name, path: p.path, state: p.state, heldAt: p.heldAt, lastError: p.lastError,
+          enabled: config?.enabled, autoLabel: config?.autoLabel, readyIds: projects?.readyIdsFor?.(p.id) ?? null,
+        };
+      });
+      const readyByProject = rows.map((p) => {
+        const ids = p.readyIds ? [...p.readyIds] : null;
+        return {
+          ...p, ids, count: projects?.readyFor?.(p.id)?.count ?? null,
+          leased: listLeases(db, { projectId: p.id, state: 'held' }).map((l) => l.beadId),
+          capped: (ids ?? []).filter((id) => retryCapped(db, p.id, id, nowMs).capped),
+        };
+      });
+
+      const from = getSetting(db, 'prevVisitAt') || null;
+      const since = new Date(from ? Date.parse(from) : nowMs - DEFAULT_SINCE_MS).toISOString();
+      const ended = db.prepare(`SELECT id, jobId, status, beadOutcome, finishedAt FROM runs WHERE finishedAt > ?`).all(since);
+      // SQLite takes the other columns from the row that holds the MAX.
+      const latest = db.prepare(`SELECT id, jobId, status, exitCode, MAX(finishedAt) AS finishedAt FROM runs
+        WHERE finishedAt IS NOT NULL AND status != 'skipped' GROUP BY jobId`).all();
+
+      res.json({
+        asOf: nowIso,
+        since: sinceSummary({
+          runs: ended, jobs, projects: rows, from, now: nowMs,
+          titleOf: beadTitles(db, new Map(rows.map((p) => [p.id, p.name]))),
+        }),
+        next: nextSummary({
+          overviewNext24h: next24hOf({
+            jobs, windows: windows(), pauseMode: pause?.mode() ?? 'off', nowIso, nowMs,
+            budgetFor: (job) => {
+              const budgetExplain = policy.explain(job);
+              return { blocked: !!budgetExplain.blocked, budget: liveBudgetReason(budgetExplain) };
+            },
+          }),
+          readyByProject, pause: pause?.status() ?? null, budget: liveBudgetReason(policy.explain()),
+        }),
+        needs: needsList({ inbox: { ...inbox, waiting }, failedRuns: failedJobRuns({ runs: latest, jobs }), projects: rows }),
+        errors: inbox.errors,
+      });
     } catch (err) {
       res.status(500).json({ error: err?.message ?? String(err) });
     }
