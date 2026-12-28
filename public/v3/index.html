@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LaunchBox</title>
+<link rel="icon" href="/v2/assets/favicon.svg" type="image/svg+xml">
+<script src="/v3/assets/theme.js"></script>
+<link rel="stylesheet" href="/v3/assets/v3.css">
+</head>
+<body>
+<div id="app">
+  <aside class="side" id="side" aria-label="Main"></aside>
+  <!-- The two slots have no box of their own, so the banner sticks to main and a page can fill it. -->
+  <main id="main" tabindex="-1"><div id="banner" style="display:contents"></div><div id="page" style="display:contents"></div></main>
+</div>
+<div id="layer"></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<div id="tip" role="tooltip" hidden></div>
+<script type="module" src="/v3/main.js"></script>
+</body>
+</html>

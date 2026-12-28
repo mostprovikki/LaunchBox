@@ -520,6 +520,10 @@ export function createApp({
   app.get('/v2', (req, res) => {
     res.sendFile(join('public', 'v2', 'index.html'), { root: ROOT });
   });
+  // v3 is built beside v2 (claude-scheduler-6ei); an exact route for the same reason.
+  app.get('/v3', (req, res) => {
+    res.sendFile(join('public', 'v3', 'index.html'), { root: ROOT });
+  });
 
   // ------------------------------------------------------ the cutover (axg)
   // `/` is v2, unconditionally: the v2Default flag and its Touch ID switch

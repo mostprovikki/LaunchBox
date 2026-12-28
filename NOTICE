@@ -42,3 +42,17 @@ Vendored verbatim as `public/v2/assets/d3.v7.min.js` (the release's own minified
 the per-project bead dependency graph, served to bd's `bd graph --html` page in place of its
 CDN reference. The minified file carries only its copyright line, so the ISC permission
 notice it requires is reproduced in `LICENSES/d3-ISC.txt`.
+
+## Fonts of the /v3 page — SIL Open Font License 1.1
+
+  Bricolage Grotesque · Copyright 2022 The Bricolage Grotesque Project Authors
+  https://github.com/ateliertriay/bricolage · Licence: `LICENSES/bricolage-grotesque-OFL.txt`
+
+  Instrument Sans · Copyright 2022 The Instrument Sans Project Authors
+  https://github.com/Instrument/instrument-sans · Licence: `LICENSES/instrument-sans-OFL.txt`
+
+  IBM Plex Mono · Copyright © 2017 IBM Corp. with Reserved Font Name "Plex"
+  Licence: `LICENSES/ibm-plex-mono-OFL.txt`
+
+The `.woff2` files in `public/v3/assets/fonts/` (the same files as in `docs/design/v3/fonts/`)
+are served by the daemon, so the page asks no other host for a font.
