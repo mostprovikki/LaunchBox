@@ -40,6 +40,10 @@ import { createScheduler } from '../lib/scheduler.js';
 import { createBranches } from '../lib/branches.js';
 import { createApp } from '../server.js';
 
+// The fixture repos must not read whoever runs this: a bead run's global git config carries
+// leak-check.email, and the leak check then refuses the fixtures' own author.
+process.env.GIT_CONFIG_GLOBAL = '/dev/null';
+
 // ------------------------------------------------------------- a real repo
 
 const g = (cwd, ...args) => execFileSync(

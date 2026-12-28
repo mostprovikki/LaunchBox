@@ -14,6 +14,10 @@ import {
 import { runSettings } from '../lib/run-profile.js';
 import { createBranches } from '../lib/branches.js';
 
+// The fixture repos must not read whoever runs this: a bead run's global git config carries
+// leak-check.email, and the leak check then refuses the fixtures' own author.
+process.env.GIT_CONFIG_GLOBAL = '/dev/null';
+
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const tmp = (t, name) => {
   const d = realpathSync(mkdtempSync(join(tmpdir(), name)));

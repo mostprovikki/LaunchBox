@@ -9,6 +9,10 @@ import { tmpdir } from 'node:os';
 import { join, isAbsolute } from 'node:path';
 import { createBranches, parseBeadId, BranchError, unexpectedRefMoves, NO_HOOKS } from '../lib/branches.js';
 
+// The fixture repos must not read whoever runs this: a bead run's global git config carries
+// leak-check.email, and the leak check then refuses the fixtures' own author.
+process.env.GIT_CONFIG_GLOBAL = '/dev/null';
+
 const g = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8' });
 function repo(branch = 'main') {
   const dir = mkdtempSync(join(tmpdir(), 'cs-branches-'));

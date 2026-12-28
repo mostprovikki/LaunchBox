@@ -20,6 +20,10 @@ import { createProjects, isRefTampered } from '../lib/projects.js';
 import { createScheduler } from '../lib/scheduler.js';
 import { createApp } from '../server.js';
 
+// The fixture repos must not read whoever runs this: a bead run's global git config carries
+// leak-check.email, and the leak check then refuses the fixtures' own author.
+process.env.GIT_CONFIG_GLOBAL = '/dev/null';
+
 const g = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], { cwd, encoding: 'utf8' });
 const put = (dir, file, text) => { mkdirSync(dirname(join(dir, file)), { recursive: true }); writeFileSync(join(dir, file), text); };
 const CONFIG = { enabled: true, autoLabel: 'unattended', cwd: '.', maxConcurrent: 1, gates: 'npm test', defaults: { timeoutMin: 30, model: 'default', notify: 'failure', permMode: 'default' } };
