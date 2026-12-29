@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, execFile } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, chmodSync, realpathSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, existsSync, chmodSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, isAbsolute } from 'node:path';
 import { createBranches, parseBeadId, BranchError, unexpectedRefMoves, NO_HOOKS } from '../lib/branches.js';
@@ -89,6 +89,62 @@ test('mergeFastForward: merges when ff is possible, refuses dirty tree and non-f
     assert.equal(g(dir, 'rev-list', '--count', 'main'), '3\n');
     await assert.rejects(b.mergeFastForward(dir, 'scheduler/nope'), (e) => e.code === 'unknown-branch');
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+// bd writes its log, a tracked file, on almost every command (claude-scheduler-j8y).
+const BEADS_LOG = '.beads/interactions.jsonl';
+function repoWithBeadsLog() {
+  const dir = repo();
+  mkdirSync(join(dir, '.beads'));
+  writeFileSync(join(dir, BEADS_LOG), '{"n":1}\n'); g(dir, 'add', BEADS_LOG); g(dir, 'commit', '-q', '-m', 'beads log');
+  return dir;
+}
+
+test('mergeFastForward: a change only in the beads log does not stop a merge, and stays as it was', async () => {
+  const dir = repoWithBeadsLog();
+  try {
+    branchWithCommit(dir, 'scheduler/p-1--sp-1', 'b.txt', 'feat (sp-1)');
+    writeFileSync(join(dir, BEADS_LOG), '{"n":1}\n{"n":2}\n');
+    const r = await createBranches().mergeFastForward(dir, 'scheduler/p-1--sp-1');
+    assert.equal(g(dir, 'rev-parse', '--short', 'main').trim(), r.sha);
+    assert.ok(existsSync(join(dir, 'b.txt')));
+    assert.equal(readFileSync(join(dir, BEADS_LOG), 'utf8'), '{"n":1}\n{"n":2}\n', 'the unsaved log lines are kept');
+    assert.equal(g(dir, 'status', '--porcelain'), ` M ${BEADS_LOG}\n`);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('mergeFastForward: a changed beads log still stops a branch that changes the log too', async () => {
+  const dir = repoWithBeadsLog();
+  try {
+    branchWithCommit(dir, 'scheduler/p-1--sp-1', BEADS_LOG, 'log from the branch');
+    writeFileSync(join(dir, BEADS_LOG), '{"n":1}\n{"n":2}\n');
+    const before = g(dir, 'rev-parse', 'main');
+    await assert.rejects(createBranches().mergeFastForward(dir, 'scheduler/p-1--sp-1'), (e) => e instanceof BranchError && e.code === 'dirty');
+    assert.equal(g(dir, 'rev-parse', 'main'), before, 'nothing merged');
+    assert.equal(readFileSync(join(dir, BEADS_LOG), 'utf8'), '{"n":1}\n{"n":2}\n');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('mergeFastForward: only the plain unstaged edit of that one file is let through', async () => {
+  const log = (dir) => join(dir, BEADS_LOG);
+  const cases = {
+    'another file changed as well': (dir) => { writeFileSync(log(dir), 'x\n'); writeFileSync(join(dir, 'a.txt'), 'edited\n'); },
+    'an untracked file as well': (dir) => { writeFileSync(log(dir), 'x\n'); writeFileSync(join(dir, 'new.txt'), 'n\n'); },
+    'another beads file': (dir) => { writeFileSync(join(dir, '.beads', 'config.yaml'), 'x\n'); },
+    'the log staged': (dir) => { writeFileSync(log(dir), 'x\n'); g(dir, 'add', BEADS_LOG); },
+    'the log deleted': (dir) => { rmSync(log(dir)); },
+    'a file of that name elsewhere': (dir) => { mkdirSync(join(dir, 'sub', '.beads'), { recursive: true }); writeFileSync(join(dir, 'sub', BEADS_LOG), 'x\n'); g(dir, 'add', '-N', 'sub'); },
+  };
+  for (const [name, change] of Object.entries(cases)) {
+    const dir = repoWithBeadsLog();
+    try {
+      branchWithCommit(dir, 'scheduler/p-1--sp-1', 'b.txt', 'feat (sp-1)');
+      change(dir);
+      const before = g(dir, 'rev-parse', 'main');
+      await assert.rejects(createBranches().mergeFastForward(dir, 'scheduler/p-1--sp-1'), (e) => e.code === 'dirty', name);
+      assert.equal(g(dir, 'rev-parse', 'main'), before, `${name}: nothing merged`);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  }
 });
 
 test('a repo whose primary checkout is on master (no origin) lists and fast-forward merges against master, not main', async () => {
