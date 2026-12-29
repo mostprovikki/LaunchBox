@@ -315,6 +315,27 @@ test('Escape closes the drawer and restores focus to the row\'s Log control', as
   assert.equal(document.activeElement, logLink, 'focus must return to the control that opened it');
 });
 
+test('Escape gives the focus back to the same run after the list was drawn again behind the drawer', async () => {
+  // The page draws its rows new every 3 s, so the control that opened the drawer is soon gone
+  // (claude-scheduler-7zl). One poll is run by hand here instead of waiting for it.
+  let poll = null;
+  const armed = globalThis.setInterval;
+  globalThis.setInterval = (fn, ms, ...rest) => { if (ms === 3000) poll = fn; return armed(fn, ms, ...rest); };
+  try { await mountRuns(mockFetch()); } finally { globalThis.setInterval = armed; }
+  const failLog = () => [...document.querySelectorAll('.row.runrow')]
+    .find((r) => r.querySelector('.state')?.textContent.trim() === 'fail').querySelector('a.btn');
+  const opener = failLog();
+  opener.click();
+  await tick(60);
+  assert.ok(document.querySelector('.drawer--log'));
+  await poll();
+  assert.equal(opener.isConnected, false, 'the poll replaced the row: without this the test shows nothing');
+  document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  await tick(20);
+  assert.equal(document.querySelector('.drawer--log'), null);
+  assert.equal(document.activeElement, failLog(), 'focus is on the Log control of the same run');
+});
+
 test('clicking the scrim closes the drawer', async () => {
   await mountRuns(mockFetch());
   const failRow = [...document.querySelectorAll('.row.runrow')].find((r) => r.querySelector('.state')?.textContent.trim() === 'fail');

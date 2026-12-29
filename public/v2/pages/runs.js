@@ -135,7 +135,7 @@ function buildActions(run, job, ext, jobName) {
   // why the drawer is a snapshot, not a stream).
   const canLog = run.status !== 'queued' && run.status !== 'skipped';
   if (canLog) {
-    const a = el('a', { class: 'btn', href: '#', 'data-tip': 'Open the log snapshot' }, 'Log');
+    const a = el('a', { class: 'btn', href: '#', 'data-run': run.id, 'data-tip': 'Open the log snapshot' }, 'Log');
     a.addEventListener('click', (ev) => {
       ev.preventDefault();
       openLogDrawer(run, { jobName, jobExists: !!job, triggerEl: a });

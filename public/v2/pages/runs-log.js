@@ -56,8 +56,12 @@ export function closeDrawer() {
   document.removeEventListener('keydown', onKeydown);
   scrim.remove();
   drawer.remove();
+  // The page behind draws its rows new on every poll, so the opener may be gone: its run has a new one.
+  const id = openRun?.id;
+  const opener = restoreFocusTo?.isConnected === false
+    ? [...document.querySelectorAll('[data-run]')].find((n) => n.dataset.run === id) : restoreFocusTo;
   scrim = null; drawer = null; openRun = null; openCtx = null;
-  restoreFocusTo?.focus?.();
+  opener?.focus?.();
   restoreFocusTo = null;
 }
 
@@ -240,7 +244,8 @@ async function refreshDrawer() {
 
 /**
  * ctx: { jobName, jobExists, triggerEl } — triggerEl is the element that
- * opened the drawer (a row's "Log" link), refocused on close.
+ * opened the drawer (a row's "Log" link), refocused on close. On a page that polls it carries
+ * data-run, the run's id, so the one drawn in its place is found.
  */
 export async function openLogDrawer(run, ctx) {
   closeDrawer();

@@ -385,6 +385,19 @@ test('Recent runs rows start line 2 with the status word and open the log', asyn
   assert.ok(document.querySelector('.drawer--log'), 'the log drawer opened');
 });
 
+test('Escape gives the focus back to the run\'s row after a poll drew the page again behind the log', async () => {
+  const { page } = await mount('runs-focus');
+  const opener = page.querySelector('[data-run]');
+  opener.click();
+  for (let i = 0; i < 4; i += 1) await settle();
+  assert.ok(document.querySelector('.drawer--log'));
+  await pollTick();
+  assert.equal(opener.isConnected, false, 'the poll replaced the row: without this the test shows nothing');
+  document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  assert.equal(document.querySelector('.drawer--log'), null);
+  assert.equal(document.activeElement, page.querySelector(`[data-run="${opener.dataset.run}"]`));
+});
+
 test('Up next and Recent runs share one grid: same column template', async () => {
   const { page } = await mount('grid');
   const b = page.querySelector('[data-bead]').getAttribute('style');
