@@ -15,7 +15,7 @@ import { createPauseController } from '../lib/pause.js';
 import { ensureToken } from '../lib/token.js';
 import { createApp } from '../server.js';
 import {
-  headline, sinceCard, nextCard, dialModel, runningRows, spendRows, isFirstUse, took,
+  greeting, headline, sinceCard, nextCard, dialModel, runningRows, spendRows, isFirstUse, took,
 } from '../public/v3/pages/today-logic.js';
 
 // A Thursday morning, in the time zone of this machine.
@@ -56,6 +56,11 @@ const overviewOf = (o = {}) => ({
 });
 
 // ------------------------------------------------------------ the dial
+
+test('while Today is read, the greeting fits the hour', () => {
+  const at = (h) => greeting(new Date(2026, 11, 29, h, 0));
+  assert.deepEqual([3, 5, 11, 12, 17, 18].map(at), ['Good evening', 'Good morning', 'Good morning', 'Good afternoon', 'Good afternoon', 'Good evening']);
+});
 
 test('an unknown budget is never drawn as 0%', () => {
   for (const h of [UNKNOWN, null, headroom(null, 41)]) {
@@ -179,7 +184,7 @@ test('next: paused says until when; a Claude that does not start comes first', (
   const pause = (mode, until = null) => ({ blockedBy: { pause: { mode, until }, budget: RESERVE }, fires: [fire('j1', 'A', at(9))] });
   assert.deepEqual([card(pause('soft', at(8, 0, 1))).big, card(pause('soft')).text], ['Goes on tomorrow 08:00', 'LaunchBox is paused.']);
   const hold = card(pause('hold'));
-  assert.deepEqual([hold.big, hold.text], ['Nothing starts', 'LaunchBox is paused. You can still start a run yourself.']);
+  assert.deepEqual([hold.big, hold.text], ['Nothing starts', 'LaunchBox is paused. You can still start a job yourself.']);
   const fault = { automation: { available: true, projects: [{ id: 'p1', reasons: ['claude is not spawnable (ENOENT)'] }] } };
   assert.equal(card(pause('hold'), fault).text, 'Claude does not start on this Mac.');
 });
@@ -328,7 +333,7 @@ test('page: loading has shapes and no numbers, and a refusal says why', async (t
   let answer;
   const { world, poll } = await open(t, { today: () => new Promise((r) => { answer = r; }) });
   assert.equal($('.today').getAttribute('aria-busy'), 'true');
-  assert.equal(words('h1'), 'Good morning');
+  assert.match(words('h1'), /^Good (morning|afternoon|evening)$/);
   assert.equal($$('.sk').length, 7, 'six lines and the dial');
   assert.equal($$('.be > div').length, 2);
   assert.doesNotMatch(words('.today'), /\d/);

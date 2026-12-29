@@ -176,6 +176,30 @@ test('the side bar: six pages, the count that needs you, what runs, search', asy
   assert.equal($('#side .n.hot'), null, 'no 0');
 });
 
+test('a poll changes the side bar in place: the same controls, new numbers, and the focus stays', async () => {
+  await open('#runs', { today: { needs: { count: 0, items: [] } } });
+  const before = { links: $$('#side .nav a'), state: $('.state-btn'), find: $('#side .find') };
+  before.links[1].focus();
+  world.today = { needs: { count: 12, items: [] } };
+  world.overview = { headroom: headroom(41, 21), running: { runs: [] } };
+  world.pause = { mode: 'hold', until: null };
+  await poll();
+  assert.equal($('#side .n.hot').textContent, '12');
+  assert.equal($('#side a[href="#runs"] .n'), null, 'what is over is gone');
+  assert.equal(words('.state-btn'), 'Paused');
+  assert.equal($('.state-btn').getAttribute('aria-label'), 'Paused. Pause or resume');
+  assert.match(words('#side .bud'), /41%.*21%/);
+  $$('#side .nav a').forEach((a, i) => assert.equal(a, before.links[i], 'the same link'));
+  assert.equal($('.state-btn'), before.state);
+  assert.equal($('#side .find'), before.find);
+  assert.equal(document.activeElement, before.links[1]);
+  assert.equal($$('#side .nav a').length, 6);
+  // A part that goes away does not leave its neighbour's words behind.
+  await go('#today');
+  assert.equal($('#side .bud'), null);
+  assert.deepEqual($$('#side .foot > *').map((n) => n.dataset.act), ['theme', 'menu']);
+});
+
 test('each page says its own name, and the side bar and the title follow', async () => {
   await open();
   for (const [hash, name] of [['#runs', 'Runs'], ['#jobs', 'Jobs'], ['#projects', 'Projects'], ['#sessions', 'Sessions'], ['#settings', 'Settings'], ['#today', 'Today']]) {
@@ -289,7 +313,7 @@ test('pause until a time sends minutes, and tomorrow is eight in the morning', a
 
 test('while paused: the bar says what that means, and Resume ends it', async () => {
   await open('', { pause: { mode: 'hold', until: null } });
-  assert.match(words('.banner'), /^Paused\. Jobs and beads do not start by themselves\. You can still start one\./);
+  assert.match(words('.banner'), /^Paused\. Jobs and beads do not start by themselves\. You can still start a job\./);
   assert.equal($('.banner').getAttribute('role'), 'status');
   await click($('.state-btn'));
   assert.deepEqual($$('.menu .m b').map((b) => b.textContent), ['Resume']);

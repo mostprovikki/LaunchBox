@@ -9,7 +9,7 @@ import { api, failureToast } from '../../v2/api.js';
 import { setNeedCount } from '../chrome.js';
 import { $, esc, ic, minuteOfDay, paintNow, put, say } from '../ui.js';
 import { createNeeds } from './needs.js';
-import { dialModel, headline, isFirstUse, nextCard, runningRows, sinceCard, spendRows } from './today-logic.js';
+import { dialModel, greeting, headline, isFirstUse, nextCard, runningRows, sinceCard, spendRows } from './today-logic.js';
 
 const POLL_MS = 8000;
 const CARD_MIN = 5 * 60; // the cards have the sky of five hours ago and five hours ahead
@@ -117,7 +117,7 @@ function draw(root, failed) {
     put(host, html);
   };
 
-  slot('head', today ? headline(needs.count(today), today.errors?.length) : failed ? 'This page could not be read' : 'Good morning');
+  slot('head', today ? headline(needs.count(today), today.errors?.length) : failed ? 'This page could not be read' : greeting(now));
   slot('cards', today
     ? card(-CARD_MIN, sinceHtml(sinceCard(today.since, now))) + card(CARD_MIN, nextHtml(nextCard({ next: today.next, overview, now })))
     : failed ? '' : card(-CARD_MIN, '') + card(CARD_MIN, ''));

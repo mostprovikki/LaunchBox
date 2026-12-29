@@ -15,7 +15,7 @@ import {
 const TAB_STEPS = 40;
 const FRAME_POLL_MS = 15_000; // POLL_MS in public/v3/chrome.js
 const FRAME_POLL = '/api/v2/guards'; // only the frame asks for it
-const PAGE_POLLS_MS = 6000; // the Jobs page asks every 4 s, and one refusal is enough
+const PAGE_POLLS_MS = 20_000; // at most: the page asks every 4 s and the frame every 15 s, but a busy Mac is slower
 
 export async function driveV3({ page, conn, api, ids, base, token, pressTab, log }) {
   const findings = [];
@@ -183,9 +183,12 @@ export async function driveV3({ page, conn, api, ids, base, token, pressTab, log
   const controls = () => page.eval(() => [...document.querySelectorAll('[data-mutating]')].map((n) => ({
     key: `${n.dataset.act ?? n.id}["${(n.textContent || n.getAttribute('aria-label') || '').trim().slice(0, 24)}"]`, disabled: !!n.disabled, tip: n.getAttribute('data-tip'),
   })));
+  // Waited for, not slept for: a fixed time measured the load of the Mac. What is found after
+  // the wait is judged as before, so a page that never reacts still fails.
+  const allAre = (off) => { const all = [...document.querySelectorAll('[data-mutating]')]; return all.length > 0 && all.every((n) => n.disabled === off); };
   await conn.send('Network.setBlockedURLs', { urls: ['*/api/*'] });
   try {
-    await sleep(PAGE_POLLS_MS);
+    await until(allAre, true, PAGE_POLLS_MS);
     const down = await controls();
     add(`${down.length} controls that write are off`, evaluateDegraded({ controls: down, reasonPattern: V3_OFF }));
     const spot = await page.eval(() => {
@@ -206,7 +209,7 @@ export async function driveV3({ page, conn, api, ids, base, token, pressTab, log
   } finally {
     await conn.send('Network.setBlockedURLs', { urls: [] });
   }
-  await sleep(PAGE_POLLS_MS);
+  await until(allAre, false, PAGE_POLLS_MS);
   // In v3 a control that is off for a reason of its own has no data-mutating, so each must be back.
   const back = await controls();
   add(`${back.length} controls are back`, evaluateRecovery({ controls: back }));

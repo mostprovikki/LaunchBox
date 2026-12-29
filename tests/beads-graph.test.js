@@ -14,6 +14,15 @@ test('the CDN script reference is rewritten to the vendored copy', () => {
   assert.ok(!out.html.includes('d3js.org'), 'no trace of the CDN may survive');
 });
 
+test('the sample lines of the legend keep their size, so the legend does not cover the graph', () => {
+  const style = '<style>svg { width: 100vw; height: 100vh; }\n#legend { position: absolute; }\n</style>';
+  const page = `<html><head>${style}</head><body><script>const t = "</style>";</script></body></html>`;
+  const { html } = localiseGraphHtml(page);
+  assert.match(html, /100vh; \}[^<]*#legend svg \{ width: 30px; height: 10px;[^<]*<\/style><\/head>/);
+  assert.equal(html.match(/#legend svg/g).length, 1, 'only in the style of the page');
+  assert.equal(localiseGraphHtml('<p>no style</p>').html, '<p>no style</p>');
+});
+
 test('an external origin the rewrite does not know about is refused, not served', () => {
   // Fail closed: bd could add another CDN in a future version, and quietly
   // serving it would put third-party script in the daemon's origin.

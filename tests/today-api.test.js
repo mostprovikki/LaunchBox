@@ -190,10 +190,10 @@ test('needs: willRetry is false at the cap, in a held or inactive project, and w
 test('needs: the gates verdict comes from the bead note, is read once per tip, and an unreadable bead is not mergeable', async (t) => {
   const reads = [];
   const beads = {
-    get: async (project, id) => {
-      reads.push(id);
+    getMany: async (project, ids) => {
+      reads.push(ids);
       if (project.name === 'beta') throw new Error('database busy');
-      return { notes: id === 'al-1' ? 'run: gates passed — branch x' : 'run: gates failed — branch x' };
+      return ids.map((id) => ({ id, notes: id === 'al-1' ? 'run: gates passed — branch x' : 'run: gates failed — branch x' }));
     },
   };
   const branches = fakeBranches({ '/repo/alpha': [branchOf('al-1'), branchOf('al-2')], '/repo/beta': [branchOf('be-1'), branchOf('be-2')] });
@@ -210,14 +210,14 @@ test('needs: the gates verdict comes from the bead note, is read once per tip, a
     assert.equal(first[id].kind, 'no-checks');
     assert.equal(first[id].gatesError, 'database busy');
   }
-  assert.deepEqual([...reads].sort(), ['al-1', 'al-2', 'be-1'], 'a failing project is not asked again in the same answer');
+  assert.deepEqual([...reads].sort(), [['al-1', 'al-2'], ['be-1', 'be-2']], 'one call for a project, however many branches wait');
   reads.length = 0;
   assert.equal((await kinds())['al-1'].kind, 'ready-to-merge');
-  assert.deepEqual(reads, ['be-1'], 'a verdict is remembered; a failed read is tried again');
+  assert.deepEqual(reads, [['be-1', 'be-2']], 'a verdict is remembered; a failed read is tried again');
   reads.length = 0;
   ended(db, beadJob(db, p, 'al-1'), 1, { beadOutcome: 'closed' });
   await kinds();
-  assert.ok(reads.includes('al-1'), 'a new run of the bead is read afresh');
+  assert.deepEqual(reads.filter(([id]) => id.startsWith('al')), [['al-1']], 'a new run of the bead is read afresh, and only that bead');
 });
 
 test('next: the fires of the overview, beads that start by themselves, and what blocks them', async (t) => {

@@ -144,7 +144,12 @@ const START = {
   busy: 'The beads of this project cannot be read just now. Try again in a minute.',
   'not-ready': 'This bead is not ready: something blocks it, or it is closed.',
   running: 'A run still works on this bead.',
+  'at-limit': 'This project already has as many runs as it may. Try again when one ends.',
+  'scheduler-created': 'LaunchBox made this bead, so it may not start it. Make the bead again yourself.',
 };
+
+// The server's own reasons start small and end without a stop.
+const sentence = (s) => (s ? `${s[0].toUpperCase()}${s.slice(1)}${/[.!?]$/.test(s) ? '' : '.'}` : s);
 
 /** The sentence for the row, or null while the banner says all there is to say. */
 export function refusal(act, err) {
@@ -159,6 +164,6 @@ export function refusal(act, err) {
     if (code === 'approval_timeout') return `Touch ID got no answer. ${not}`;
     return `${not} ${(act === 'merge' && MERGE[code]?.(data)) || failureToast(err)}`;
   }
-  const why = START[code] ?? failureToast(err);
+  const why = START[code] ?? sentence(failureToast(err));
   return data?.noted ? `Your answer is saved on the bead, but it did not start. ${why}` : why;
 }

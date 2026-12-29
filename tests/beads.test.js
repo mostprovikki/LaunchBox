@@ -36,6 +36,18 @@ test('every DB-touching call carries a timeout and the explicit beads env', asyn
   }
 });
 
+test('getMany reads several beads in one call and leaves out an id bd does not know', async () => {
+  const bd = fakeBd({ list: { stdout: JSON.stringify([bdReadyRow({ id: 'sp-1', notes: 'run: gates passed' })]) } });
+  const beads = createBeads({ execFileFn: bd });
+  assert.deepEqual(await beads.getMany(PROJECT, []), []);
+  assert.equal(bd.calls.length, 0, 'nothing to ask, nothing asked');
+  const rows = await beads.getMany(PROJECT, ['sp-1', 'sp-gone']);
+  assert.deepEqual(rows.map((b) => [b.id, b.notes]), [['sp-1', 'run: gates passed']]);
+  assert.equal(bd.calls.length, 1);
+  // Closed beads too, and without the default limit of 50: a finished bead's branch still waits.
+  assert.deepEqual(bd.calls[0].args.slice(-7), ['list', '--id', 'sp-1,sp-gone', '--all', '--limit', '0', '--json']);
+});
+
 test('version is cached, and is the one call exempt from the contention deadline', async () => {
   const bd = fakeBd({ '--version': { stdout: 'bd version 1.1.0 (Homebrew)\n' } });
   const beads = createBeads({ execFileFn: bd });

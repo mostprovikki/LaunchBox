@@ -143,7 +143,10 @@ export async function launchBrowser(opts) {
     `--window-size=${width},${height}`,
     '--no-first-run',
     '--no-default-browser-check',
-    '--disable-features=Translate,MediaRouter',
+    // Headless counts as a hidden tab, and Chrome lets the timers of a hidden tab run once
+    // a minute: a page that polls every 4 s then looked as if it never recovered.
+    '--disable-background-timer-throttling',
+    '--disable-features=Translate,MediaRouter,IntensiveWakeUpThrottling',
     '--hide-scrollbars',
     '--force-color-profile=srgb',
     'about:blank',

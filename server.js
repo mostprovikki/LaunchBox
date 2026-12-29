@@ -2280,38 +2280,33 @@ export function createApp({
   // answer. This route only reads; the rules are lib/today.js, and what waits or
   // was handed back is inboxItems(), so Today and the Inbox cannot disagree.
   //
-  // The gates verdict is the one fact that costs a `bd` call per branch. It is
-  // remembered for the tip and the run it was read at, a few minutes at most
-  // (a person can edit notes). One project's beads are read one at a time, and
-  // the first failure ends that project's reads: a locked database makes every
-  // call wait out its whole timeout.
+  // The gates verdict is the one fact that costs a `bd` call: one for each project
+  // with a branch not read yet. It is remembered for the tip and the run it was
+  // read at, a few minutes at most (a person can edit notes).
   const GATES_TTL_MS = 5 * 60_000;
   let gatesSeen = new Map();
   async function withGates(waiting, projectById) {
     const next = new Map();
     const byProject = Map.groupBy(waiting, (w) => w.projectId);
     const lists = await Promise.all([...byProject].map(async ([projectId, rows]) => {
-      const out = [];
-      let failed = null;
-      for (const w of rows) {
+      const out = rows.map((w) => {
         const last = w.beadId ? latestBeadRun(db, projectId, w.beadId) : null;
-        const row = { ...w, at: last?.finishedAt ?? null, gates: null, gatesError: null };
-        out.push(row);
-        if (!beads || !w.beadId || !BEAD_ID_RE.test(w.beadId)) continue;
-        const key = JSON.stringify([projectId, w.branch, w.tipSha, last?.runId ?? null]);
-        let seen = gatesSeen.get(key);
-        if (!seen || clock() - seen.readAt > GATES_TTL_MS) {
-          seen = null;
-          if (!failed) {
-            try {
-              const bead = await beads.get(projectById.get(projectId), w.beadId);
-              seen = { gates: noteVerdict(bead?.notes).gates, readAt: clock() };
-            } catch (err) { failed = err?.message ?? String(err); }
-          }
+        const key = beads && w.beadId && BEAD_ID_RE.test(w.beadId)
+          ? JSON.stringify([projectId, w.branch, w.tipSha, last?.runId ?? null]) : null;
+        const seen = key ? gatesSeen.get(key) : null;
+        return { key, seen: seen && clock() - seen.readAt <= GATES_TTL_MS ? seen : null, row: { ...w, at: last?.finishedAt ?? null, gates: null, gatesError: null } };
+      });
+      const unread = out.filter((o) => o.key && !o.seen);
+      if (unread.length) {
+        try {
+          const found = new Map((await beads.getMany(projectById.get(projectId), [...new Set(unread.map((o) => o.row.beadId))])).map((b) => [b.id, b]));
+          for (const o of unread) o.seen = { gates: noteVerdict(found.get(o.row.beadId)?.notes).gates, readAt: clock() };
+        } catch (err) {
+          for (const o of unread) o.row.gatesError = err?.message ?? String(err);
         }
-        if (seen) { next.set(key, seen); row.gates = seen.gates; } else row.gatesError = failed;
       }
-      return out;
+      for (const { key, seen, row } of out) if (seen) { next.set(key, seen); row.gates = seen.gates; }
+      return out.map((o) => o.row);
     }));
     gatesSeen = next;
     return lists.flat();

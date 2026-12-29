@@ -128,7 +128,7 @@ function banner() {
   if (p && p.mode !== 'off') {
     const n = live();
     return bar('p', 'pause', `${p.until ? `Paused until ${mid(p.until)}.` : 'Paused.'} ${
-      p.mode === 'hold' ? 'Jobs and beads do not start by themselves. You can still start one.'
+      p.mode === 'hold' ? 'Jobs and beads do not start by themselves. You can still start a job.'
         : p.mode === 'soft' && n ? `${plural(n, 'run')} will finish the step and stop. Nothing new starts.`
           : 'Nothing starts until you resume.'}`, btn('resume', 'Resume', { cls: 'sm push', writes: true }));
   }
@@ -150,7 +150,7 @@ function menu() {
   const h3 = menuAt + 3 * 3_600_000;
   return `<div class="menu" role="dialog" aria-label="Pause or resume" style="left:12px;bottom:58px">${
     on ? item('resume', '', 'Resume', 'Jobs and beads start again')
-      : item('pause', 'hold', 'Hold the schedule', 'Runs go on, and you can still start one')
+      : item('pause', 'hold', 'Hold the schedule', 'Runs go on, and you can still start a job')
         + item('pause', 'soft', 'Pause', n ? `${plural(n, 'run')} will finish the step and stop` : 'Nothing starts, not even by hand')
         + item('pause', 'hard', 'Stop everything now', n ? `${plural(n, 'run')} will stop at once and lose the step` : 'Nothing is running', 'bad')
   }<div class="un"><span class="small dim">Pause until</span><div class="acts">${
@@ -161,7 +161,7 @@ export function draw() {
   document.documentElement.style.setProperty('--sky', stripe(minuteOfDay()));
   const main = $('#main');
   if (main) main.className = route === 'today' ? 'day' : 'striped';
-  put($('#side'), side());
+  put($('#side'), side(), { keep: true });
   put($('#banner'), banner());
   put($('#layer'), menu());
 }

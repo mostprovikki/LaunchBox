@@ -26,6 +26,12 @@ const ahead = (ms) => {
 // ---- the headline -----------------------------------------------------------
 const WORD = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine'];
 
+/** Stands in for the headline until the first answer. */
+export function greeting(at) {
+  const h = new Date(at).getHours();
+  return h < 5 || h >= 18 ? 'Good evening' : h < 12 ? 'Good morning' : 'Good afternoon';
+}
+
 /** `unread`: how many projects could not be read, so the count may be short. */
 export function headline(count, unread = 0) {
   if (!count) return unread ? 'Nothing else needs you' : 'Nothing needs you';
@@ -89,7 +95,7 @@ export function nextCard({ next, overview = null, now }) {
   if (daemonFault(overview, now)) return say('Nothing starts', 'Claude does not start on this Mac.');
   if (pause) {
     return say(pause.until ? `Goes on ${mid(pause.until, now)}` : 'Nothing starts',
-      `LaunchBox is paused${pause.mode === 'hold' ? '. You can still start a run yourself' : ''}.`);
+      `LaunchBox is paused${pause.mode === 'hold' ? '. You can still start a job yourself' : ''}.`);
   }
   if (budget) {
     const last = lastLimit(overview?.headroom);

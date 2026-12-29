@@ -206,7 +206,7 @@ function probeSource(thresholds) {
   const isDark = document.documentElement.dataset.theme === 'dark';
 
   for (const b of document.querySelectorAll(T.iconButtons)) {
-    if (!vis(b)) continue;
+    if (!vis(b) || !b.checkVisibility()) continue; // inside a closed <details> it still has a box, but no text
     if (T.onlyWithoutText && (b.innerText || '').trim()) continue;
     if (!(b.getAttribute('aria-label') || '').trim()) out.unnamedIconButtons.push(sel(b));
   }

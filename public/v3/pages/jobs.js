@@ -105,7 +105,7 @@ function rowsHtml() {
   const open = pick.made || !!pick.q.trim() || made.some((j) => j.id === pick.id);
   return own.map(rowHtml).join('') + (!made.length ? ''
     : `<div style="padding:12px 0 4px"><button type="button" class="btn quiet sm" data-act="made" aria-expanded="${open}">Made by LaunchBox, ${made.length}</button></div>${open ? made.map(rowHtml).join('') : ''}`)
-    + (pick.q.trim() ? '' : `<div style="padding:12px 10px">${btn('week', 'Plan this week', { cls: 'sm quiet' })}</div>`);
+    + (pick.q.trim() ? '' : `<div style="padding:4px 0 12px">${btn('week', 'Plan this week', { cls: 'sm quiet' })}</div>`);
 }
 
 function writer(act, job, text, cls = '') {

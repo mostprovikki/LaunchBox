@@ -359,10 +359,9 @@ test('a dialog is modal, keeps the focus inside, and gives it back', async (t) =
   openWeek();
   assert.equal($$('dialog').length, 1, 'one at a time');
 
-  // The side bar was drawn again meanwhile, so the button that had the focus is a new one.
+  // A page may draw the button that had the focus again meanwhile, so it is a new one.
   const old = $('[data-act="search"]');
-  world['GET /api/v2/today'] = { needs: { count: 7, items: [] } };
-  await framePoll();
+  old.replaceWith(old.cloneNode(true));
   assert.notEqual($('[data-act="search"]'), old);
   key('Escape');
   assert.equal(dialog(), null);

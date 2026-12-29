@@ -66,13 +66,39 @@ export function btn(act, text, { cls = '', data = {}, writes = false } = {}) {
 const drawn = new WeakMap();
 const keyOf = (node) => node?.id || (node?.dataset?.act ? `${node.dataset.act}:${node.dataset.v ?? ''}` : node?.getAttribute?.('href'));
 
-/** Draw markup into a slot, only when it changed. The control that had the focus keeps it. */
-export function put(host, html) {
+// Make the children of `has` the children of `want`, and leave every node that stays where it is.
+function patch(has, want) {
+  const kids = [...want.childNodes]; // a list of its own: a node that is used leaves `want`
+  kids.forEach((to, i) => {
+    const from = has.childNodes[i];
+    if (!from) has.append(to);
+    else if (from.nodeName !== to.nodeName || keyOf(from) !== keyOf(to)) from.replaceWith(to);
+    else if (to.nodeType !== 1) { if (from.data !== to.data) from.data = to.data; } else {
+      for (const { name } of [...from.attributes]) if (!to.hasAttribute(name)) from.removeAttribute(name);
+      for (const { name, value } of to.attributes) if (from.getAttribute(name) !== value) from.setAttribute(name, value);
+      patch(from, to);
+    }
+  });
+  while (has.childNodes.length > kids.length) has.lastChild.remove();
+}
+
+/**
+ * Draw markup into a slot, only when it changed. The control that had the focus keeps it.
+ * `keep`: change the nodes in place. For a slot that a poll draws again under the pointer: a
+ * button that is made new between press and release gets no click. Not for form fields, whose
+ * value is not in the markup, nor for a [data-mutating] control, which main.js switches off.
+ */
+export function put(host, html, { keep = false } = {}) {
   if (!host || drawn.get(host) === html) return false;
-  const had = host.contains(document.activeElement) ? keyOf(document.activeElement) : null;
+  const active = host.contains(document.activeElement) ? document.activeElement : null;
+  const had = active && keyOf(active);
   drawn.set(host, html);
-  host.innerHTML = html;
-  if (had) $$('button,a,input,select,textarea', host).find((n) => keyOf(n) === had)?.focus({ preventScroll: true });
+  if (keep) {
+    const want = document.createElement('template');
+    want.innerHTML = html;
+    patch(host, want.content);
+  } else host.innerHTML = html;
+  if (had && document.activeElement !== active) $$('button,a,input,select,textarea', host).find((n) => keyOf(n) === had)?.focus({ preventScroll: true });
   return true;
 }
 

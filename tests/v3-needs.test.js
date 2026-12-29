@@ -412,6 +412,14 @@ test('run again: a refusal keeps the answer, unless it is on the bead already', 
   assert.equal(wrote().at(-1).name, bd('retry'), 'the answer is not added twice');
 });
 
+test('a start that is refused is said in whole sentences, also in the words of the server', () => {
+  const said = (code, error, more) => refusal('again', { code, data: { error, ...more } });
+  assert.equal(said('at-limit', "at this project's limit of 1 run at once — 2 ready bead(s) wait for the next poll", { noted: true }),
+    'Your answer is saved on the bead, but it did not start. This project already has as many runs as it may. Try again when one ends.');
+  assert.equal(said('guard', 'the week is at 96%, your reserve starts at 95%'), 'The week is at 96%, your reserve starts at 95%.');
+  assert.equal(said('guard', 'Not approved yet.'), 'Not approved yet.');
+});
+
 test('hold, release and dismiss', async (t) => {
   const { world, wrote } = await open(t, [bead('handed-back', 1), bead('stuck', 2), job('failed')], {
     [bd('hold')]: { ok: true, until: '2026-12-31T08:00:00.000Z' }, [bd('release', 2)]: { ok: true },
@@ -436,7 +444,7 @@ test('a job: a start that was refused keeps the row; one that began takes the fa
     [run]: { id: 'r9', status: 'skipped', meta: { skipReason: 'headroom is under your reserve' } }, 'POST /api/v2/runs/run-j1/dismiss': { ok: true },
   });
   await tap('again');
-  assert.equal(words('.need.open .why'), 'It did not start: headroom is under your reserve');
+  assert.equal(words('.need.open .why'), 'It did not start: headroom is under your reserve.');
   world.replies[run] = { id: 'r9', status: 'running' };
   world.items = [];
   await tap('again');
