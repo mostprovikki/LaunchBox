@@ -22,7 +22,7 @@ import { tmpData, tmpDir, fakeSpawn, extensions } from './helpers.js';
 import { ensureDirs } from '../lib/paths.js';
 import { ensureToken } from '../lib/token.js';
 import { openDb } from '../lib/db.js';
-import { createSessionIndex, DEFAULT_ROOT } from '../lib/sessions.js';
+import { createSessionIndex, DEFAULT_ROOT } from '../extensions/claude/sessions.js';
 import { createRunner } from '../lib/runner.js';
 import { createScheduler } from '../lib/scheduler.js';
 import { createApp } from '../server.js';

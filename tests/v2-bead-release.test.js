@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
-import { tmpData, extensions, fakeBd, bdReadyRow } from './helpers.js';
+import { agents, tmpData, extensions, fakeBd, bdReadyRow } from './helpers.js';
 import { ensureDirs } from '../lib/paths.js';
 import { ensureToken } from '../lib/token.js';
 import { openDb, createProject, createJob, insertRun, updateRun, acquireLease, releaseLease } from '../lib/db.js';
@@ -46,7 +46,7 @@ async function boot(t, { bead = {}, update = null, show = null, onShow = null } 
   });
   const beads = createBeads({ db, execFileFn: bd });
   const runner = { events: new EventEmitter(), start: () => assert.fail('releasing a bead must start nothing'), getRunning: () => [], isRunning: () => false };
-  const projects = createProjects({ db, beads, runner });
+  const projects = createProjects({ agents, db, beads, runner });
   const token = ensureToken();
   const app = createApp({
     db, runner, scheduler: createScheduler({ db, runner }), extensions, awake: null, token,

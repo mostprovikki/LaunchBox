@@ -185,7 +185,7 @@ export function shortId(id) {
 
 /**
  * Was this session started by a LaunchBox job? `runs` is the decoration
- * lib/sessions.js's list() adds; a non-empty array is the only thing that
+ * extensions/claude/sessions.js's list() adds; a non-empty array is the only thing that
  * makes a session "ours", and it is also why an `sdk-cli` session is visible
  * at all (its own comment on INTERACTIVE_ENTRYPOINTS).
  */
@@ -211,7 +211,7 @@ export const SORTS = Object.freeze({
 /**
  * Filter + sort for the toolbar. `scope` is 'all' | 'jobs' | 'interactive'.
  *
- * Running sessions are NOT re-floated to the top here: lib/sessions.js's
+ * Running sessions are NOT re-floated to the top here: extensions/claude/sessions.js's
  * list() already does that, and doing it twice would silently override an
  * explicit "Largest first" the reader chose.
  */
@@ -240,7 +240,7 @@ export function scopeCounts(sessions = []) {
  * Pair `tool_result` turns to the `tool_use` that produced them, and report
  * which results were consumed. Copied in spirit from public/transcript.js's
  * renderConversation(): a tool_use precedes its result chronologically
- * (lib/sessions.js's readConversation), so the index has to be built in a
+ * (extensions/claude/sessions.js's readConversation), so the index has to be built in a
  * first pass or the result renders again later as an unpaired sibling.
  */
 export function pairTurns(turns = []) {
@@ -352,7 +352,7 @@ export function toolOpensByDefault(tool, result) {
 
 /**
  * Split a `structuredPatch` hunk's lines into {sign, text} for rendering. The
- * CLI pre-computes these (lib/sessions.js passes them through verbatim), so
+ * CLI pre-computes these (extensions/claude/sessions.js passes them through verbatim), so
  * there is no diffing here — only classification, and it uses the line's own
  * first character so a hunk with mixed signs never mis-colours.
  */

@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { writeFileSync } from 'node:fs';
 import { EventEmitter } from 'node:events';
-import { tmpData, tmpDir, extensions, fakeBd, bdReadyRow } from './helpers.js';
+import { agents, tmpData, tmpDir, extensions, fakeBd, bdReadyRow } from './helpers.js';
 import { ensureDirs } from '../lib/paths.js';
 import { ensureToken } from '../lib/token.js';
 import { installRunHooks } from '../lib/run-profile.js';
@@ -74,7 +74,7 @@ async function boot(t, { state = 'active', file = CONFIG, stored = CONFIG, updat
     },
     getRunning: () => [], isRunning: () => false,
   };
-  const projects = createProjects({ db, beads, runner });
+  const projects = createProjects({ agents, db, beads, runner });
   const asked = [];
   const writes = () => bd.calls.filter((c) => c.sub === 'update').map((c) => c.args);
   const approval = {

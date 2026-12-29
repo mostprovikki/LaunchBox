@@ -50,7 +50,7 @@ import { basename, dirname, extname, join, resolve as resolvePath } from 'node:p
 import {
   upsertSession, getSessionRow, listSessionRows, deleteSessionRow, deleteSessionsExcept,
   listRunsWithSessions,
-} from './db.js';
+} from '../../lib/db.js';
 
 // Sessions a human started, as opposed to one the Agent SDK span up per batch
 // item. `''` is a member so an unknown *future* entrypoint fails open — and

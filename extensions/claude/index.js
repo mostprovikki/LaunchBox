@@ -7,6 +7,8 @@ import { BD_RUN_ACTOR } from '../../lib/beads.js';
 import { allowedTools, beadRunEnv, runSettings, triageSettings, triageAllowedTools, writeRunGitConfig, runHooksDir, shq } from '../../lib/run-profile.js';
 import { guardProblem } from '../../lib/guard-files.js';
 import { createFormatter } from './formatter.js';
+import { readUsage } from './usage.js';
+import { createSessionIndex, liveSubagentCount, readSessionImage, ROW_UUID_RE } from './sessions.js';
 
 // A job LaunchBox made from a bead (lib/projects.js) runs unattended.
 export function isBeadRun(params) {
@@ -119,6 +121,17 @@ export default {
   icon: '🤖', // fallback for any renderer that doesn't know the SVG set
 
   description: 'Run a headless Claude Code session with a goal prompt.',
+
+  // What the core may ask of Claude (lib/agents.js). `bead` and `review` are the runs that
+  // command() below confines: beadRun() and triageRun().
+  agent: {
+    label: 'Claude',
+    program: { key: 'claudePath', fallback: 'claude' },
+    confines: ['bead', 'review'],
+    readUsage,
+    sessions: { createIndex: createSessionIndex, readImage: readSessionImage, ROW_UUID_RE },
+    liveSubagents: liveSubagentCount,
+  },
 
   fields: [
     { key: 'prompt', label: 'Goal prompt', type: 'textarea', rows: 4, required: true, placeholder: 'What should Claude do?' },

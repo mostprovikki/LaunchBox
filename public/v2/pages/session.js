@@ -116,7 +116,7 @@ function toolDetail(turn, result) {
   }
 
   // A pre-computed structuredPatch renders as a diff; there is no diffing
-  // here, only classification (lib/sessions.js passes the CLI's hunks through
+  // here, only classification (extensions/claude/sessions.js passes the CLI's hunks through
   // verbatim).
   const patch = result?.toolUseResult?.structuredPatch;
   if (Array.isArray(patch) && patch.length) {

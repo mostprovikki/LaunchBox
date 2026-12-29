@@ -15,7 +15,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { tmpData, fakeSpawn, fakeBd, extensions } from './helpers.js';
+import { agents, tmpData, fakeSpawn, fakeBd, extensions } from './helpers.js';
 import { ensureDirs } from '../lib/paths.js';
 import { ensureToken } from '../lib/token.js';
 import { openDb, createProject } from '../lib/db.js';
@@ -59,6 +59,7 @@ async function bootWithProjects({ handlers = {}, graphTicketTtlMs } = {}) {
   const runner = createRunner({ db, extensions, spawnFn, notifyFn: () => {} });
   const scheduler = createScheduler({ db, runner });
   const projects = createProjects({
+    agents,
     db,
     beads,
     runner,

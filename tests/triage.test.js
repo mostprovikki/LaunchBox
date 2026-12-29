@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, rmSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { tmpData } from './helpers.js';
+import { agents, tmpData } from './helpers.js';
 import {
   openDb, createProject, createJob, insertRun, updateRun, getRun, setTriageMode, setProjectHold,
   latestTriage, listTriage, claimTriage, updateTriage, getSetting, getJob, updateJob,
@@ -85,7 +85,7 @@ function world({ mode = 'shadow', config = { gates: 'npm test' }, notes, outcome
   closeRun(tip);
   const runner = fakeRunner(db, runOpts);
   const real = createBranches();
-  const triage = createTriage({ db, beads, branches: wrap(real), runner, pause, intervalMs: 3_600_000, worktreeRoot: () => root, ...triageOpts });
+  const triage = createTriage({ agents, db, beads, branches: wrap(real), runner, pause, intervalMs: 3_600_000, worktreeRoot: () => root, ...triageOpts });
   const vote = (over = {}) => JSON.stringify({ vote: 'auto', reasons: ['small and tested'], tipSha: tip, ...over });
   const cleanup = () => { triage.stop(); db.close?.(); rmSync(dir, { recursive: true, force: true }); rmSync(root, { recursive: true, force: true }); };
   const settle = () => triage.onSettled({ projectId: project.id, beadId: 'sp-1', outcome: 'closed' });
@@ -123,6 +123,17 @@ test('an auto vote in a live project waits for the owner, and nothing merges', a
     assert.equal(row.outcome, 'waiting');
     assert.ok(row.reasons.includes('automatic merging is not built yet'));
     assert.equal(w.mainSha(), main0);
+  } finally { w.cleanup(); }
+});
+
+test('a review goes to no program that sets no limits for one: full review, and nothing starts', async () => {
+  const w = world({ config: { gates: 'npm test', agent: 'command' } });
+  try {
+    await w.settle();
+    assert.equal(w.runner.starts.length, 0);
+    const row = latestTriage(w.db, w.project.id, w.branch);
+    assert.deepEqual([row.vote, row.voteSource, row.state], ['full', 'fallback', 'done']);
+    assert.match(row.reasons.join(' '), /agent is "command"/);
   } finally { w.cleanup(); }
 });
 
@@ -311,7 +322,7 @@ test('a reviewer run interrupted by a restart is run again once, then counts as 
     first.catch(() => {});
     await waitFor(() => w.runner.starts.length === 1);
     updateRun(w.db, 'rv-1', { status: 'fail' });
-    const again = createTriage({ db: w.db, beads: w.beads, branches: w.real, runner: w.runner, worktreeRoot: () => w.root });
+    const again = createTriage({ agents, db: w.db, beads: w.beads, branches: w.real, runner: w.runner, worktreeRoot: () => w.root });
     const p = again.sweep();
     await waitFor(() => w.runner.starts.length === 2, 'second reviewer');
     w.runner.finish('rv-2', 'ok', w.vote());
@@ -341,6 +352,7 @@ test('a review left unfinished when the switch went off is closed, not restarted
     setTriageMode(w.db, w.project.id, 'off');
     const calls = [];
     const spy = createTriage({
+    agents,
       db: w.db, beads: w.beads, runner: w.runner, intervalMs: 3_600_000, worktreeRoot: () => w.root,
       branches: new Proxy(w.real, { get: (t, k) => (typeof t[k] === 'function' ? (...a) => { calls.push(k); return t[k](...a); } : t[k]) }),
     });

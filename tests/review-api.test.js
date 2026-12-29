@@ -29,7 +29,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { tmpData, fakeSpawn, fakeBd, extensions } from './helpers.js';
+import { agents, tmpData, fakeSpawn, fakeBd, extensions } from './helpers.js';
 import { ensureDirs } from '../lib/paths.js';
 import { runHooksDir } from '../lib/run-profile.js';
 import { ensureToken } from '../lib/token.js';
@@ -109,6 +109,7 @@ async function boot({ show = { stdout: '[]' }, approvalAnswer = { ok: true }, wi
   const runner = createRunner({ db, extensions, spawnFn: fakeSpawn(), notifyFn: () => {} });
   const scheduler = createScheduler({ db, runner });
   const projects = createProjects({
+    agents,
     db,
     beads,
     runner,

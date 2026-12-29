@@ -1,6 +1,6 @@
 # Extensions
 
-The scheduler core is job-type agnostic: it stores jobs, fires schedules, spawns processes, streams logs. **What** a job runs is defined by an extension. `command/` (shell commands) and `claude/` (headless Claude Code) are both plain extensions — nothing about them is special-cased in the core.
+The scheduler core is job-type agnostic: it stores jobs, fires schedules, spawns processes, streams logs. **What** a job runs is defined by an extension. `command/` (shell commands) and `claude/` (headless Claude Code) are both plain extensions — nothing about them is special-cased in the core. `claude` is also the default agent for beads.
 
 ## Add your own
 
@@ -26,8 +26,13 @@ That's it. The UI picks it up automatically: a type button in the job dialog, fo
 | `createOutputHandler({onLine, onProgress, onMeta})` |  | Parse child stdout: `onLine` → log, `onProgress({text})` → live UI, `onMeta({...})` → persisted to `run.meta`. Omit for raw logging. |
 | `runActions` |  | Per-run buttons (log drawer). `requiresRunMeta: 'key'` gates on `run.meta.key`; `exec()` runs server-side. |
 | `validate(params)` |  | Extra validation beyond field specs. Return array of error strings. |
+| `agent` |  | Makes this job type an agent: a program that may work on beads. See below. |
 | `init({getSetting, setSetting})` |  | One-time boot hook (binary detection etc.). |
 
 Field spec types: `text · textarea · select · number · checkbox` (see `_template/index.js` for all attrs).
+
+## An agent
+
+A bead or a merge review goes only to an extension that declares `agent` (the contract: `lib/agents.js`). It names the program's setting, a label, and `confines`: the unattended runs whose limits its own `command()` sets up. LaunchBox gives it no other kind. `readUsage`, `sessions` and `liveSubagents` are optional. A project picks its agent with `"agent": "<id>"` in `.scheduler.json`; without it, `claude`. An active project keeps the agent its owner approved.
 
 The `claude/` extension exercises every hook — use it as the full reference; `command/` is the minimal one.

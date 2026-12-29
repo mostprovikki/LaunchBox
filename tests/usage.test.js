@@ -2,9 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
-import { tmpData, fakeSpawn, sleep } from './helpers.js';
+import { agents, tmpData, fakeSpawn, sleep } from './helpers.js';
 import { openDb, setSetting, listUsageSnapshots, insertUsageSnapshot } from '../lib/db.js';
-import { createUsageMonitor, flattenUsage } from '../lib/usage.js';
+import { createUsageMonitor } from '../lib/usage.js';
+import { flattenUsage } from '../extensions/claude/usage.js';
 
 // Real `get_usage` response captured from this account ($0, no model turn).
 const FIXTURE = JSON.parse(readFileSync(new URL('./fixtures/get-usage-response.json', import.meta.url)));
@@ -17,7 +18,8 @@ function setup({ intervalMs = 60_000, ...opts } = {}) {
   let t = Date.UTC(2026, 6, 25, 12, 0, 0);
   const clock = { now: () => t, advance: (ms) => { t += ms; } };
   const usage = createUsageMonitor({
-    db, spawnFn, getClaudePath: () => '/opt/bin/claude', intervalMs, now: clock.now, ...opts,
+    agent: agents.main(),
+    db, spawnFn, getProgram: () => '/opt/bin/claude', intervalMs, now: clock.now, ...opts,
   });
   return { db, dir, spawnFn, usage, clock };
 }
@@ -287,7 +289,7 @@ test('a restart serves the last recorded snapshot, marked stale', () => {
     windows: { five_hour: { percent: 22, resetsAt: '2026-07-25T14:00:00Z' } }, buckets: [],
   });
 
-  const usage = createUsageMonitor({ db, spawnFn: fakeSpawn(), intervalMs: 60_000 });
+  const usage = createUsageMonitor({ agent: agents.main(), db, spawnFn: fakeSpawn(), intervalMs: 60_000 });
   const snap = usage.snapshot();
   assert.equal(snap.capturedAt, '2026-07-25T11:00:00.000Z');
   assert.equal(snap.windows.five_hour.percent, 22);

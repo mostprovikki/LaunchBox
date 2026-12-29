@@ -50,7 +50,7 @@ import {
 } from './lib/projects.js';
 import { next24hOf, sinceSummary, nextSummary, needsList, failedJobRuns, dismissedAt, recordDismissed, DEFAULT_SINCE_MS } from './lib/today.js';
 import { startUninstall } from './lib/uninstall.js';
-import { createSessionIndex, readSessionImage, ROW_UUID_RE } from './lib/sessions.js';
+import { createAgents, DEFAULT_AGENT } from './lib/agents.js';
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 // Ceiling on one confirmed burn-down plan. A plan is a preview a human read: at
@@ -80,8 +80,8 @@ const AUDIT_NOTE = 'Expect .beads/interactions.jsonl to show up as modified. bd 
 // `fallback` mirrors what the write path stores when the value is blank, so that
 // blanking a pinned absolute path — which silently downgrades it to a bare name
 // resolved through PATH — is also treated as a change needing approval.
-const EXECUTABLE_SETTINGS = [
-  { key: 'claudePath', label: 'Claude', fallback: 'claude' },
+const executableSettings = (extensions) => [
+  ...createAgents(extensions).list().map((a) => ({ key: a.program.key, label: a.label, fallback: a.program.fallback })),
   { key: 'bdPath', label: 'bd', fallback: 'bd' },
 ];
 
@@ -93,7 +93,7 @@ const EXECUTABLE_SETTINGS = [
  */
 function executableChanges(db, extensions, body) {
   const out = [];
-  for (const { key, label, fallback } of EXECUTABLE_SETTINGS) {
+  for (const { key, label, fallback } of executableSettings(extensions)) {
     const proposals = [];
     if (body && Object.hasOwn(body, key)) proposals.push(body[key]);
     for (const [extId, values] of Object.entries(body?.extensions ?? {})) {
@@ -145,10 +145,10 @@ const localMinute = (d) => {
   return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`;
 };
 
-function jobApprovalSentence(verb, job) {
+function jobApprovalSentence(verb, job, agent) {
   const bits = [`${verb} the scheduled job “${clampName(job.name)}”`];
-  bits.push(job.type === 'claude'
-    ? 'which can run Claude with access to this Mac'
+  bits.push(agent
+    ? `which can run ${agent.label} with access to this Mac`
     : 'which can run commands on this Mac');
   if (job.params?.permMode === 'auto') bits.push('accepting file edits without asking');
   return bits.join(', ');
@@ -418,6 +418,8 @@ export function createApp({
   dashboard = null,
 }) {
   const app = express();
+  const agents = createAgents(extensions);
+  const sessionFiles = agents.main()?.sessions;
 
   // Ahead of express.json and express.static both: a rebound origin must not be
   // able to read index.html either, and there is no reason to parse a body we
@@ -730,7 +732,7 @@ export function createApp({
     // user for a fingerprint, then approval, then the write.
     if (!await approve(req, res, {
       action: 'job.create',
-      detail: jobApprovalSentence('create', v.job),
+      detail: jobApprovalSentence('create', v.job, agents.get(v.job.type)),
       grace: true,
     })) return;
     const job = createJob(db, v.job);
@@ -770,7 +772,7 @@ export function createApp({
     if (!isOnlyDisabling(existing, v.ok ? v.job : { ...existing, enabled: false })
       && !await approve(req, res, {
         action: 'job.edit',
-        detail: jobApprovalSentence('change', v.ok ? v.job : existing),
+        detail: jobApprovalSentence('change', v.ok ? v.job : existing, agents.get((v.ok ? v.job : existing).type)),
         grace: true,
       })) return;
     const job = updateJob(db, req.params.id, v.ok ? v.job : { enabled: false });
@@ -1280,10 +1282,12 @@ export function createApp({
     const autoLabel = cfg.autoLabel || 'none';
     const cwd = cfg.cwd ?? '.';
     const gates = cfg.gates ?? 'none';
+    const agentId = agents.idOf(cfg);
+    const agentNote = agentId === DEFAULT_AGENT ? '' : `; agent: ${agentId}`;
     const linked = (Array.isArray(cfg.linkFromMain) ? cfg.linkFromMain : []).join(', ') || 'none';
     if (state === 'active' && !await approve(req, res, {
       action: 'project.activate',
-      detail: `activate the project “${project.name}” so it can run agents unattended in ${project.path} (permission mode: ${mode}; label: ${autoLabel}; cwd: ${cwd}; gates: ${gates}; linked from main: ${linked})`,
+      detail: `activate the project “${project.name}” so it can run agents unattended in ${project.path} (permission mode: ${mode}; label: ${autoLabel}; cwd: ${cwd}; gates: ${gates}; linked from main: ${linked}${agentNote})`,
       grace: false,
     })) return;
     // Activation adopts the declaration as it is now, unpinned: this approval is
@@ -1397,7 +1401,7 @@ export function createApp({
   };
 
   // Resolve a cached row's filePath against the index root, exactly like
-  // lib/sessions.js's own (unexported) fileFor. get() does not apply that guard
+  // extensions/claude/sessions.js's own (unexported) fileFor. get() does not apply that guard
   // — only conversation()/rename()/remove() do — so the image route, which
   // reads the file directly rather than through those, has to repeat it: the id
   // regex alone would not survive someone storing a crafted row (docs/plans/
@@ -1485,7 +1489,7 @@ export function createApp({
     if (!needSessions(res)) return;
     const spec = sessions.resumeSpec(req.params.id);
     if (!spec) return res.status(404).json({ error: 'not found' });
-    // A guessed cwd does not exist on disk (lib/sessions.js's own cwdGuessed
+    // A guessed cwd does not exist on disk (extensions/claude/sessions.js's own cwdGuessed
     // comment): `cd`-ing into it before --resume would fail confusingly rather
     // than usefully, so this is refused with the reason instead of attempted.
     if (spec.cwdGuessed) {
@@ -1493,7 +1497,7 @@ export function createApp({
         error: `the working directory for this session could not be recovered (decoded to "${spec.cwd}", which does not exist) — resuming here would land nowhere`,
       });
     }
-    const action = extensions.get('claude')?.runActions?.find((a) => a.id === 'resume');
+    const action = extensions.get(DEFAULT_AGENT)?.runActions?.find((a) => a.id === 'resume');
     if (!action) return res.status(501).json({ error: 'the claude extension is not loaded' });
     try {
       const result = await action.exec({
@@ -1518,14 +1522,14 @@ export function createApp({
     if (!needSessions(res)) return;
     const { uuid } = req.params;
     const i = Number(req.params.i);
-    if (!ROW_UUID_RE.test(uuid) || !Number.isInteger(i) || i < 0) {
+    if (!sessionFiles.ROW_UUID_RE.test(uuid) || !Number.isInteger(i) || i < 0) {
       return res.status(400).json({ error: 'uuid must be a row uuid and i a non-negative integer' });
     }
     const row = sessions.get(req.params.id);
     if (!row) return res.status(404).json({ error: 'not found' });
     const file = resolvedSessionFile(sessions, row);
     if (!file) return res.status(404).json({ error: 'not found' });
-    const image = await readSessionImage(file, uuid, i);
+    const image = await sessionFiles.readImage(file, uuid, i);
     if (!image?.data) return res.status(404).json({ error: 'not found' });
     if (!IMAGE_TYPES.has(image.mediaType)) return res.status(415).json({ error: 'not an image type this route serves' });
     let buf;
@@ -3007,7 +3011,8 @@ export async function main({ publicDir, dashboardFile = join(ROOT, DASHBOARD_FIL
   }
   // Created before the runner so runs can be sampled either side; started after
   // the scheduler because the first probe must never delay a fire.
-  const usage = createUsageMonitor({ db });
+  const agents = createAgents(extensions);
+  const usage = createUsageMonitor({ db, agent: agents.main() });
   const budget = createBudgetPolicy({ db, usage });
   // The pause controller needs the runner (to drain it) and the runner needs the
   // controller (to refuse work) — so admit reads `pause` late, through the
@@ -3037,11 +3042,11 @@ export async function main({ publicDir, dashboardFile = join(ROOT, DASHBOARD_FIL
   const worktrees = createWorktrees();
   // The review queue's list/merge/delete over scheduler/* bead branches.
   const branches = createBranches();
-  const projects = createProjects({ db, beads, runner, worktrees, pause, branches, guards: guardProblem });
+  const projects = createProjects({ db, beads, runner, agents, worktrees, pause, branches, guards: guardProblem });
   projectsRef = projects;
   const unapproved = guardProblem();
   if (unapproved) console.warn(`guards: ${unapproved} — no bead run starts until then`);
-  const triage = createTriage({ db, beads, branches, runner, pause, intervalMs: projects.pollSec() * 1000 });
+  const triage = createTriage({ db, beads, branches, runner, agents, pause, intervalMs: projects.pollSec() * 1000 });
   wireTriage({ projects, triage });
   projects.events.on('change', () => awake.refresh());
   // A daemon that swallows these is a daemon that polls silently and tells nobody
@@ -3117,7 +3122,7 @@ export async function main({ publicDir, dashboardFile = join(ROOT, DASHBOARD_FIL
   // above: a sandboxed verification run needs a throwaway transcript root
   // rather than the real ~/.claude/projects. Never set outside a throwaway
   // CS_DATA.
-  const sessions = createSessionIndex({ db, root: env('SESSIONS_ROOT') || undefined });
+  const sessions = agents.main().sessions.createIndex({ db, root: env('SESSIONS_ROOT') || undefined });
   sessions.events.on('error', (err) => console.warn(`sessions: ${err?.message ?? err}`));
   sessions.start();
   sessions.scan().catch((err) => console.error(`sessions: initial scan failed — ${err?.message ?? err}`));

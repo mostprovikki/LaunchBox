@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { runHooksDir, installRunHooks } from '../lib/run-profile.js';
 import { EventEmitter } from 'node:events';
-import { tmpData, tmpDir, fakeBd, bdReadyRow } from './helpers.js';
+import { agents, tmpData, tmpDir, fakeBd, bdReadyRow } from './helpers.js';
 import { latestBeadRun } from '../lib/inbox.js';
 import { openDb, createProject as createProjectRow, getProject, updateProject, setProjectHold, listProjects, getLease, listLeases, listJobs, acquireLease, getRunUsage, recordRunUsage, avgDeltaForJob, setSetting, getRun, insertRun, updateRun, findJobByBead, listRuns, BEAD_OUTCOMES } from '../lib/db.js';
 import { createBeads } from '../lib/beads.js';
@@ -72,7 +72,7 @@ function setup({ bdHandlers = {}, runnerOpts = {}, config = CONFIG, state = 'act
   const beads = createBeads({ execFileFn: bd });
   const runner = fakeRunner({ db, ...runnerOpts });
   const project = createProject(db, { name: 'repo', path: '/repo', state, config, beadsDir: '/repo/.beads' });
-  const projects = createProjects({ db, beads, runner, ...(fsx ? { fsx } : {}), ...(worktrees ? { worktrees } : {}), ...(branches ? { branches } : {}) });
+  const projects = createProjects({ agents, db, beads, runner, ...(fsx ? { fsx } : {}), ...(worktrees ? { worktrees } : {}), ...(branches ? { branches } : {}) });
   return { db, bd, beads, runner, project, projects };
 }
 
@@ -256,6 +256,7 @@ test('discovery creates pending only, and never polls or runs', async () => {
   const bd = fakeBd({ ready: { stdout: JSON.stringify([bdReadyRow({ labels: ['unattended'] })]) } });
   const runner = fakeRunner();
   const projects = createProjects({
+    agents,
     db, beads: createBeads({ execFileFn: bd }), runner,
     fsx: {
       readdir: async () => [{ name: 'repoA', isDirectory: () => true }],
@@ -283,6 +284,7 @@ test('re-discovery refreshes the declaration but never resurrects state', async 
   const db = freshDb();
   const p = createProject(db, { name: 'repo', path: '/roots/repoA', state: 'paused', config: CONFIG });
   const projects = createProjects({
+    agents,
     db, beads: createBeads({ execFileFn: fakeBd() }), runner: fakeRunner(),
     fsx: {
       readdir: async () => [{ name: 'repoA', isDirectory: () => true }],
@@ -304,6 +306,7 @@ test('re-discovery cannot widen permMode or change pinned fields on an active pr
   const storedCfg = { ...CONFIG, defaults: { ...CONFIG.defaults, permMode: 'acceptEdits' } };
   const p = createProject(db, { name: 'repo', path: '/roots/repoA', state: 'active', config: storedCfg });
   const projects = createProjects({
+    agents,
     db, beads: createBeads({ execFileFn: fakeBd() }), runner: fakeRunner(),
     fsx: {
       readdir: async () => [{ name: 'repoA', isDirectory: () => true }],
@@ -504,7 +507,7 @@ test('a remembered claude spawn fault refuses every ready bead without claiming 
     ? { code: 'ENOENT', message: 'spawn claude ENOENT', at: new Date().toISOString() }
     : null);
   const project = createProject(db, { name: 'repo', path: '/repo', state: 'active', config: CONFIG, beadsDir: '/repo/.beads' });
-  const projects = createProjects({ db, beads, runner });
+  const projects = createProjects({ agents, db, beads, runner });
 
   const r = await projects.pollProject(project.id);
   assert.equal(r.started.length, 0, 'nothing started');
@@ -823,7 +826,7 @@ test('a bd failure marks the project error with a reason and does not kill the l
   });
   const broken = createProject(db, { name: 'broken', path: '/broken', state: 'active', config: CONFIG, beadsDir: '/broken/.beads' });
   const fine = createProject(db, { name: 'fine', path: '/fine', state: 'active', config: CONFIG, beadsDir: '/fine/.beads' });
-  const projects = createProjects({ db, beads: createBeads({ execFileFn: bd }), runner: fakeRunner() });
+  const projects = createProjects({ agents, db, beads: createBeads({ execFileFn: bd }), runner: fakeRunner() });
 
   const results = await projects.pollAll();
   assert.equal(results.length, 2, 'the loop visits every project');
@@ -856,7 +859,7 @@ test('a project recovers from error on its own once bd works again', async () =>
     ready: () => (broken ? { code: 1, stderr: 'Error: nope\n' } : { stdout: '[]' }),
   });
   const p = createProject(db, { name: 'r', path: '/r', state: 'active', config: CONFIG, beadsDir: '/r/.beads' });
-  const projects = createProjects({ db, beads: createBeads({ execFileFn: bd }), runner: fakeRunner() });
+  const projects = createProjects({ agents, db, beads: createBeads({ execFileFn: bd }), runner: fakeRunner() });
 
   await projects.pollProject(p.id);
   assert.equal(getProject(db, p.id).state, 'error');
@@ -922,7 +925,7 @@ for (const mode of ['hold', 'soft', 'hard']) {
     const { db, projects: _unused, project, runner, beads } = setup({
       bdHandlers: { ready: { stdout: JSON.stringify([bdReadyRow({ labels: ['unattended'] })]) } },
     });
-    const projects = createProjects({ db, beads, runner, pause: fakePause(mode) });
+    const projects = createProjects({ agents, db, beads, runner, pause: fakePause(mode) });
 
     const r = await projects.pollProject(project.id);
 
@@ -948,12 +951,12 @@ test('a lease is not taken while paused, so the bead is still eligible on resume
       update: { stdout: JSON.stringify([bdReadyRow({ id: 'sp-held', assignee: 'scheduler' })]) },
     },
   });
-  const paused = createProjects({ db, beads, runner, pause: fakePause('hold') });
+  const paused = createProjects({ agents, db, beads, runner, pause: fakePause('hold') });
   await paused.pollProject(project.id);
   assert.equal(getLease(db, project.id, 'sp-held'), null, 'a held schedule must not consume the bead');
 
   // Resuming is all it should take — no manual poke, no released lease to clean up.
-  const live = createProjects({ db, beads, runner, pause: fakePause('off') });
+  const live = createProjects({ agents, db, beads, runner, pause: fakePause('off') });
   await live.pollProject(project.id);
   assert.equal(runner.starts.length, 1);
   assert.equal(getLease(db, project.id, 'sp-held').state, 'held');
@@ -961,10 +964,10 @@ test('a lease is not taken while paused, so the bead is still eligible on resume
 
 test('explain() says the schedule is paused, so "nothing is running" is never a mystery', () => {
   const { db, project, runner, beads } = setup();
-  const projects = createProjects({ db, beads, runner, pause: fakePause('soft') });
+  const projects = createProjects({ agents, db, beads, runner, pause: fakePause('soft') });
   assert.match(projects.explain(getProject(db, project.id)).join(' '), /paused \(soft\)/);
 
-  const off = createProjects({ db, beads, runner, pause: fakePause('off') });
+  const off = createProjects({ agents, db, beads, runner, pause: fakePause('off') });
   assert.deepEqual(off.explain(getProject(db, project.id)), [], 'an active, healthy project explains nothing');
 });
 
@@ -1441,7 +1444,7 @@ test('a Pause landing mid-poll is not overwritten by the poll result', async () 
       update: { stdout: JSON.stringify([bdReadyRow({ id: 'sp-1' })]) },
     },
   });
-  const projects = createProjects({ db, beads, runner });
+  const projects = createProjects({ agents, db, beads, runner });
 
   await projects.pollProject(project.id);
 
@@ -1459,7 +1462,7 @@ test('a poll failure does not stamp `error` over a human\'s pause', async () => 
       },
     },
   });
-  const projects = createProjects({ db, beads, runner });
+  const projects = createProjects({ agents, db, beads, runner });
 
   await projects.pollProject(project.id);
 
@@ -1473,7 +1476,7 @@ test('a recovered project still leaves `error` on its own', async () => {
     state: 'error',
     bdHandlers: { ready: { stdout: '[]' } },
   });
-  const projects = createProjects({ db, beads, runner });
+  const projects = createProjects({ agents, db, beads, runner });
   await projects.pollProject(project.id);
   assert.equal(getProject(db, project.id).state, 'active', 'self-healing must survive the lost-update fix');
 });
@@ -1497,7 +1500,7 @@ test('a Hold landing between beads stops the rest of the loop', async () => {
   // Paused after the first bead has been launched.
   let mode = 'off';
   const pause = { mode: () => mode, blocksSchedule: () => mode !== 'off' };
-  const projects = createProjects({ db, beads, runner, pause });
+  const projects = createProjects({ agents, db, beads, runner, pause });
   runner.events.on('x', () => {});
   const origStart = runner.start;
   runner.start = (job, trigger) => { if (++seen === 1) mode = 'hold'; return origStart(job, trigger); };
@@ -1512,7 +1515,7 @@ test('recoverOrphans releases only the leases it enumerated', async () => {
   const { db, project, runner, beads } = setup({
     bdHandlers: { show: { stdout: JSON.stringify([bdReadyRow({ id: 'sp-old', status: 'in_progress', assignee: 'claude-scheduler' })]) } },
   });
-  const projects = createProjects({ db, beads, runner });
+  const projects = createProjects({ agents, db, beads, runner });
   acquireLease(db, { projectId: project.id, beadId: 'sp-old' }); // the orphan
 
   const p = projects.recoverOrphans(); // synchronous prefix captures + releases
@@ -1536,7 +1539,7 @@ test('a run that is already finished when start() returns does not leak a lease'
       update: { stdout: JSON.stringify([bdReadyRow({ id: 'sp-1' })]) },
     },
   });
-  const projects = createProjects({ db, beads, runner });
+  const projects = createProjects({ agents, db, beads, runner });
 
   const r = await projects.pollProject(project.id);
 
@@ -1559,6 +1562,7 @@ test('the declaration is re-read from disk each poll, so a fixed unpinned typo t
     config: stored({ autoLabel: 'unattended', defaults: { model: 'bad model' } }),
   });
   const projects = createProjects({
+    agents,
     db, beads: createBeads({ execFileFn: bd }), runner: fakeRunner({ db }),
     fsx: { readdir: async () => [], readFile: async () => JSON.stringify({ autoLabel: 'unattended', defaults: { model: 'haiku' } }) },
   });
@@ -1611,7 +1615,7 @@ test('with per-bead worktrees a project may run several beads at once, each in i
     },
     remove: async () => ({ removed: true }),
   };
-  const projects = createProjects({ db, beads, runner, worktrees });
+  const projects = createProjects({ agents, db, beads, runner, worktrees });
 
   const r = await projects.pollProject(project.id);
 
@@ -1752,7 +1756,7 @@ test('a project with no trusted hooks copy starts nothing, claims nothing and sa
   });
   const runner = fakeRunner({ db });
   const project = createProjectRow(db, { name: 'repo', path: '/repo', state: 'active', config: CONFIG, beadsDir: '/repo/.beads' });
-  const projects = createProjects({ db, beads: createBeads({ execFileFn: bd }), runner });
+  const projects = createProjects({ agents, db, beads: createBeads({ execFileFn: bd }), runner });
   const said = [];
   projects.events.on('warning', (w) => said.push(w));
   await projects.pollProject(project.id);
@@ -1856,7 +1860,7 @@ test('a valid nested cwd inside a worktree launches (whether or not the subdir e
 
 // --- declaration pinning & mandatory worktree (claude-scheduler-3xc.4) ---
 
-test('an active project cannot change autoLabel, cwd, gates or linkFromMain from its own file', () => {
+test('an active project cannot change autoLabel, agent, cwd, gates or linkFromMain from its own file', () => {
   const stored = { autoLabel: 'unattended', cwd: '.', gates: 'npm test', linkFromMain: [], defaults: { permMode: 'acceptEdits' } };
   const r = pinDeclaration({ state: 'active' }, stored, { ...stored, autoLabel: 'bug', gates: 'true', cwd: 'x', linkFromMain: ['.venv'] });
   assert.equal(r.refused, true);
@@ -1865,7 +1869,7 @@ test('an active project cannot change autoLabel, cwd, gates or linkFromMain from
   assert.equal(r.config.gates, 'npm test');
   assert.equal(r.config.cwd, '.');
   assert.deepEqual(r.config.linkFromMain, []);
-  assert.deepEqual(PINNED_FIELDS, ['autoLabel', 'cwd', 'gates', 'linkFromMain']);
+  assert.deepEqual(PINNED_FIELDS, ['autoLabel', 'agent', 'cwd', 'gates', 'linkFromMain']);
 });
 
 test('an unchanged declaration on an active project is adopted with no refusal', () => {
@@ -2000,7 +2004,7 @@ test('refSnapshot: moving main or another scheduler/* ref during a bead run rais
   const runner = fakeRunner({ db });
   const project = createProject(db, { name: 'repo', path: repoDir, state: 'active', config: CONFIG, beadsDir: join(repoDir, '.beads') });
   const branches = createBranches();
-  const projects = createProjects({ db, beads, runner, branches });
+  const projects = createProjects({ agents, db, beads, runner, branches });
 
   const r = await projects.pollProject(project.id);
   assert.equal(r.started.length, 1);
@@ -2036,7 +2040,7 @@ test('a bead handed back three times in a row is not retried for a day', async (
       update: { stdout: JSON.stringify([bdReadyRow({ id: 'sp-1' })]) },
     },
   });
-  const projects = createProjects({ db, beads, runner, now: () => clock });
+  const projects = createProjects({ agents, db, beads, runner, now: () => clock });
 
   // Seed the job via one poll and finish its first run.
   const first = await projects.pollProject(project.id);
@@ -2084,7 +2088,7 @@ test('guard-skipped and stopped runs do not count toward the retry cap', async (
       update: { stdout: JSON.stringify([bdReadyRow({ id: 'sp-1' })]) },
     },
   });
-  const projects = createProjects({ db, beads, runner, now: () => clock });
+  const projects = createProjects({ agents, db, beads, runner, now: () => clock });
   const first = await projects.pollProject(project.id);
   assert.equal(first.started.length, 1);
   const finished = new Promise((resolve) => projects.events.once('finished', resolve));
@@ -2135,7 +2139,7 @@ test('readyIdsFor is null before the first poll, then the ids the last poll saw'
       update: { stdout: JSON.stringify([bdReadyRow({ id: 'sp-1' })]) },
     },
   });
-  const projects = createProjects({ db, beads, runner });
+  const projects = createProjects({ agents, db, beads, runner });
   assert.equal(projects.readyIdsFor(project.id), null, 'never polled: no snapshot, not an empty one');
   await projects.pollProject(project.id);
   assert.deepEqual([...projects.readyIdsFor(project.id)].sort(), ['sp-1', 'sp-2']);
@@ -2304,7 +2308,7 @@ function seedCapped(db, projectId, beadId, clock) {
 // Gets a bead's job row to exist, then caps it.
 async function cappedBead(clockRef) {
   const ctx = onlySetup(['sp-1', 'sp-2']);
-  const projects = createProjects({ db: ctx.db, beads: ctx.beads, runner: ctx.runner, now: () => clockRef.t });
+  const projects = createProjects({ agents, db: ctx.db, beads: ctx.beads, runner: ctx.runner, now: () => clockRef.t });
   const first = await projects.pollProject(ctx.project.id, { only: 'sp-1' });
   const finished = new Promise((resolve) => projects.events.once('finished', resolve));
   ctx.runner.finish(first.started[0].runId, 'fail');
@@ -2375,7 +2379,7 @@ test('only on a held project refuses project-held', async () => {
 
 test('only under a global pause refuses paused', async () => {
   const ctx = onlySetup(['sp-1']);
-  const paused = createProjects({ db: ctx.db, beads: ctx.beads, runner: ctx.runner, pause: fakePause('hold') });
+  const paused = createProjects({ agents, db: ctx.db, beads: ctx.beads, runner: ctx.runner, pause: fakePause('hold') });
   const r = await paused.pollProject(ctx.project.id, { only: 'sp-1' });
   assert.equal(ctx.runner.starts.length, 0);
   assert.equal(r.refusal.code, 'paused');
@@ -2436,7 +2440,7 @@ test('workWaiting ignores a held project\'s beads', async () => {
 test('workWaiting ignores a capped bead', async () => {
   const clockRef = { t: Date.now() };
   const ctx = onlySetup(['sp-1']);
-  const projects = createProjects({ db: ctx.db, beads: ctx.beads, runner: ctx.runner, now: () => clockRef.t });
+  const projects = createProjects({ agents, db: ctx.db, beads: ctx.beads, runner: ctx.runner, now: () => clockRef.t });
   const first = await projects.pollProject(ctx.project.id, { only: 'sp-1' });
   const finished = new Promise((resolve) => projects.events.once('finished', resolve));
   ctx.runner.finish(first.started[0].runId, 'fail');

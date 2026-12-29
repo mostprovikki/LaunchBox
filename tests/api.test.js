@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { request as httpRequest } from 'node:http';
-import { tmpData, tmpDir, jobPayload, fakeSpawn, fakeBd, bdReadyRow, sleep, extensions } from './helpers.js';
+import { agents, tmpData, tmpDir, jobPayload, fakeSpawn, fakeBd, bdReadyRow, sleep, extensions } from './helpers.js';
 import { ensureDirs, worktreesDir } from '../lib/paths.js';
 import { ensureToken } from '../lib/token.js';
 import { readFileSync, mkdirSync, writeFileSync, rmSync, realpathSync } from 'node:fs';
@@ -17,7 +17,7 @@ import { createBeads } from '../lib/beads.js';
 import { createProjects, parseProjectConfig } from '../lib/projects.js';
 import { installRunHooks } from '../lib/run-profile.js';
 import { approveGuards, guardStatus } from '../lib/guard-files.js';
-import { createSessionIndex } from '../lib/sessions.js';
+import { createSessionIndex } from '../extensions/claude/sessions.js';
 import { createRunner } from '../lib/runner.js';
 import { createScheduler } from '../lib/scheduler.js';
 import { createAwake } from '../lib/awake.js';
@@ -39,7 +39,7 @@ async function boot() {
   const spawnFn = fakeSpawn();
   const caffSpawn = fakeSpawn();
   const usageSpawn = fakeSpawn();
-  const usage = createUsageMonitor({ db, spawnFn: usageSpawn, getClaudePath: () => '/fake/claude' });
+  const usage = createUsageMonitor({ agent: agents.main(), db, spawnFn: usageSpawn, getProgram: () => '/fake/claude' });
   // Wired exactly as main() does, including the late-bound `pause` in admit —
   // the API's pause behaviour is only meaningful with the real controller behind it.
   let pause = null;
@@ -1123,6 +1123,7 @@ async function bootWithProjects({ handlers = {}, fsx = null, worktrees = null } 
   const runner = createRunner({ db, extensions, spawnFn, notifyFn: () => {} });
   const scheduler = createScheduler({ db, runner });
   const projects = createProjects({
+    agents,
     db,
     beads,
     runner,

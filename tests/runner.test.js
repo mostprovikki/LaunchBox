@@ -703,6 +703,24 @@ test('a hard kill during the hold wins immediately', async () => {
   assert.equal(getRun(db, run.id).status, 'killed');
 });
 
+test("with no stand-in, a run's helpers are counted by its own agent", async () => {
+  const db = openDb(join(tmpData(), 'test.db'));
+  ensureDirs();
+  const asked = [];
+  const claude = extensions.get('claude');
+  const exts = new Map([...extensions, ['claude', { ...claude, agent: { ...claude.agent, liveSubagents: (sid) => { asked.push(sid); return 2; } } }]]);
+  const spawnFn = fakeSpawn();
+  const runner = createRunner({ db, extensions: exts, spawnFn, notifyFn: () => {} });
+  const run = runner.start(createJob(db, validJob()), 'manual');
+  const { child } = spawnFn.calls[0];
+  child.stdout.emit('data', INIT + '\n');
+  runner.requestStop(run.id, { reason: 'wind down' });
+  assert.equal(asked.length > 0 && asked.every((s) => s === getRun(db, run.id).meta.sessionId), true, JSON.stringify(asked));
+  assert.deepEqual(child.signals, [], 'held while its helpers work');
+  child.emit('close', 0);
+  await sleep(30);
+});
+
 test('a run with no session — every command job — stops exactly as before', async () => {
   // Regression guard: the probe must not add a hold where there can be no
   // fan-out. A thrown probe must not either, hence the second runner.

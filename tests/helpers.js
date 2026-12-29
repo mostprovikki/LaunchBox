@@ -5,9 +5,11 @@ import { EventEmitter } from 'node:events';
 import { loadExtensions } from '../lib/extensions.js';
 import { validateJob } from '../lib/validate.js';
 import { openDb } from '../lib/db.js';
+import { createAgents } from '../lib/agents.js';
 
 // Real extensions (claude, command) loaded once for all tests.
 export const extensions = await loadExtensions();
+export const agents = createAgents(extensions);
 
 // Every temp path a test makes is removed when its file's process exits —
 // node --test runs each file in its own process, and the leak gate

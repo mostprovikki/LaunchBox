@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
-import { tmpData, extensions, fakeBd, bdReadyRow } from './helpers.js';
+import { agents, tmpData, extensions, fakeBd, bdReadyRow } from './helpers.js';
 import { ensureDirs } from '../lib/paths.js';
 import { ensureToken } from '../lib/token.js';
 import { installRunHooks } from '../lib/run-profile.js';
@@ -70,7 +70,7 @@ async function boot({ admit = null, pause = null } = {}) {
   const beads = createBeads({ db, execFileFn: bd });
   const runner = fakeRunner({ db, admit });
   const scheduler = createScheduler({ db, runner });
-  const projects = createProjects({ db, beads, runner, ...(pause ? { pause } : {}) });
+  const projects = createProjects({ agents, db, beads, runner, ...(pause ? { pause } : {}) });
   currentToken = ensureToken();
   const app = createApp({
     db, runner, scheduler, extensions, awake: null, approval, token: currentToken,

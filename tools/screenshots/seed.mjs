@@ -353,7 +353,7 @@ function fixtureSessionGuessed() {
 /**
  * Plant a throwaway CS_SESSIONS_ROOT with a handful of deterministic
  * transcripts, backdated well past DEFAULT_ACTIVE_WINDOW_S (60s) so none of
- * them render as "● live" — lib/sessions.js's own liveness gate would
+ * them render as "● live" — extensions/claude/sessions.js's own liveness gate would
  * otherwise be correct to refuse rename/delete on a just-written fixture, but
  * that isn't what a screenshot of the resting UI wants to show.
  */

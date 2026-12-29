@@ -8,12 +8,12 @@ import { EventEmitter } from 'node:events';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { tmpData, tmpDir, extensions, fakeBd, bdReadyRow } from './helpers.js';
+import { tmpData, tmpDir, extensions, agents, fakeBd, bdReadyRow } from './helpers.js';
 import { ensureDirs } from '../lib/paths.js';
 import { ensureToken } from '../lib/token.js';
 import { installRunHooks, runHooksDir } from '../lib/run-profile.js';
 import { approveGuards, guardProblem, guardStatus } from '../lib/guard-files.js';
-import { openDb, createProject, getProject, setSetting } from '../lib/db.js';
+import { openDb, createProject, getProject, setSetting, updateProject } from '../lib/db.js';
 import { createBeads } from '../lib/beads.js';
 import { createBranches } from '../lib/branches.js';
 import { createProjects, isRefTampered } from '../lib/projects.js';
@@ -68,7 +68,7 @@ async function boot(t, { answer = { ok: true }, guards = null, row = {} } = {}) 
   const beads = createBeads({ db, execFileFn: bd });
   const runner = fakeRunner(db);
   const branches = createBranches();
-  const projects = createProjects({ db, beads, runner, branches, guards });
+  const projects = createProjects({ db, beads, runner, branches, guards, agents });
   const token = ensureToken();
   const app = createApp({
     db, runner, scheduler: createScheduler({ db, runner }), extensions, awake: null, approval, token,
@@ -170,6 +170,29 @@ test('a started bead carries what the launcher confines it with, at the approved
   assert.equal(getProject(w.db, w.project.id).config.autoLabel, 'unattended');
 });
 
+test('a project whose agent sets no limits starts nothing and touches no bead', async (t) => {
+  for (const agent of ['command', 'gone']) {
+    const w = await boot(t);
+    updateProject(w.db, w.project.id, { config: { ...CONFIG, agent } });
+    put(w.repo, '.scheduler.json', JSON.stringify({ ...CONFIG, agent }));
+    const r = await w.projects.pollProject(w.project.id);
+    assert.equal(r.started.length, 0);
+    assert.match(r.reasons.join(' '), new RegExp(`agent is "${agent}"`));
+    assert.equal(w.runner.starts.length, 0);
+    assert.equal(w.bd.calls.some((c) => c.args.includes('--claim')), false, 'the bead was not touched');
+  }
+});
+
+test('a repo cannot change its agent while it is active, and the yes names an agent that is not Claude', async (t) => {
+  const w = await boot(t);
+  put(w.repo, '.scheduler.json', JSON.stringify({ ...CONFIG, agent: 'command' }));
+  await w.projects.pollProject(w.project.id);
+  assert.equal(w.runner.starts[0]?.type, 'claude');
+  updateProject(w.db, w.project.id, { state: 'paused' });
+  await w.call('PUT', `/api/projects/${w.project.id}`, { state: 'active' });
+  assert.match(w.asked.at(-1).detail, /agent: command/);
+});
+
 test('a bead that a run created is not run', async (t) => {
   const w = await boot(t, { row: { created_by: 'launchbox-run' } });
   const r = await w.projects.pollProject(w.project.id);
@@ -203,7 +226,7 @@ test('the launcher itself refuses a bead or a reviewer run while the guards are 
 // main() binds the real port and data dir, so its own calls are read, not run.
 test('the daemon hands its guards to the parts that ask them', () => {
   const src = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
-  assert.match(src, /createProjects\(\{ db, beads, runner, worktrees, pause, branches, guards: guardProblem \}\)/);
+  assert.match(src, /createProjects\(\{ db, beads, runner, agents, worktrees, pause, branches, guards: guardProblem \}\)/);
   assert.match(src, /admit: \(job, trigger, opts\) => pause\?\.gate\(job, trigger, opts\) \?\? budget\.admit\(job, trigger, opts\)/);
   assert.match(src, /const app = createApp\(\{[^}]*\bprojects\b[^}]*\bbranches\b[^}]*\bapproval\b[^}]*\boriginPort: port\b[^}]*\}\);/);
 });

@@ -7,7 +7,7 @@ import {
   looksLikeRealPrompt, processImageAnnotations, cleanPrompt, decodeProjectDir,
   INTERACTIVE_ENTRYPOINTS, liveSubagentCount, subagentFinished,
   capTurnsForClient,
-} from '../lib/sessions.js';
+} from '../extensions/claude/sessions.js';
 
 // Every fixture is synthetic and lives in a tmpdir. Nothing here reads the real
 // ~/.claude — a test that did would leak whatever the human happens to have
@@ -529,7 +529,7 @@ test('an unreadable transcript is empty, never an exception', async () => {
 // ---------------- the index: cache, liveness, watcher, mutations
 
 import { openDb, createJob, insertRun, updateRun, cleanupAll } from '../lib/db.js';
-import { createSessionIndex } from '../lib/sessions.js';
+import { createSessionIndex } from '../extensions/claude/sessions.js';
 import { tmpData, tmpDir, validJob, sleep } from './helpers.js';
 import { ensureDirs } from '../lib/paths.js';
 import { statSync, utimesSync, readFileSync } from 'node:fs';

@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
-import { tmpData, extensions, fakeBd, bdReadyRow } from './helpers.js';
+import { agents, tmpData, extensions, fakeBd, bdReadyRow } from './helpers.js';
 import { ensureDirs } from '../lib/paths.js';
 import { ensureToken } from '../lib/token.js';
 import { installRunHooks } from '../lib/run-profile.js';
@@ -49,7 +49,7 @@ async function boot(t, { note = { stdout: '' } } = {}) {
   });
   const beads = createBeads({ db, execFileFn: bd });
   const runner = fakeRunner(db);
-  const projects = createProjects({ db, beads, runner });
+  const projects = createProjects({ agents, db, beads, runner });
   const asked = [];
   const approval = {
     available: () => ({ ok: true, degraded: false, platform: 'darwin' }),

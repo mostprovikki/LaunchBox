@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
-import { tmpData, fakeBd, bdReadyRow, waitFor } from './helpers.js';
+import { agents, tmpData, fakeBd, bdReadyRow, waitFor } from './helpers.js';
 import { openDb, createProject as createProjectRow, getLease, setSetting } from '../lib/db.js';
 import { installRunHooks } from '../lib/run-profile.js';
 import { createBeads } from '../lib/beads.js';
@@ -279,6 +279,7 @@ function pollerSetup({
   });
   if (worktreeRoot) setSetting(db, 'worktreeRoot', worktreeRoot);
   const projects = createProjects({
+    agents,
     db, beads: createBeads({ execFileFn: bd }), runner,
     worktrees: createWorktrees({ execFileFn: git }),
   });
