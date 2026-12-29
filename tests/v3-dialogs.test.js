@@ -46,7 +46,8 @@ const weekPlan = (n) => ({
   estTotalPct: 2 * n, horizonEnd: ahead(3 * 1440), confidence: 'high', assumptions: [],
 });
 const fail = (status, body) => ({ status, body });
-const later = () => { let go; const p = new Promise((r) => { go = r; }); return { reply: () => p, go }; };
+let held = 0; // answers a test keeps back on purpose
+const later = () => { let go; const p = new Promise((r) => { go = r; }); return { reply: () => { held++; return p.finally(() => { held--; }); }, go }; };
 
 const usual = () => ({
   'GET /api/v2/today': { needs: { count: 0, items: [] } },
@@ -111,7 +112,11 @@ const press = async (node) => { assert.ok(node, 'the control is there'); assert.
 const act = (name, v) => $$(`dialog [data-act="${name}"]`).find((n) => v === undefined || n.dataset.v === v);
 const last = () => $('dialog .ft .btn:last-child');
 const type = async (node, value) => { node.value = value; node.dispatchEvent(new window.Event('input', { bubbles: true })); await settle(); };
-const planned = () => settle(PLAN_WAIT);
+/** The wait for a plan, and then for its answer: on a busy machine it comes later than that. */
+const planned = async () => {
+  await settle(PLAN_WAIT);
+  for (const end = Date.now() + 3000; dialog() && !held && text(last()) === 'One moment…' && Date.now() < end;) await settle();
+};
 
 /** Start again: no dialog, the usual answers, the focus on the search button. */
 async function fresh(t, change = {}) {

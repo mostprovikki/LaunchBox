@@ -355,7 +355,7 @@ test('a bead\'s worktree is reaped when its run finishes, whatever the outcome',
     assert.deepEqual(removals(git), [], 'not reaped while the run is still going');
 
     runner.events.emit(`done:${r.started[0].runId}`, status);
-    await new Promise((res) => setTimeout(res, 30));
+    await waitFor(() => removals(git).length);
     assert.deepEqual(removals(git), [`/outside/repo-${project.id.slice(0, 8)}--sp-1`],
       `a ${status} run must still release its checkout`);
   }

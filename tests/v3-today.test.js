@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { JSDOM } from 'jsdom';
-import { tmpData, extensions, fakeSpawn } from './helpers.js';
+import { tmpData, extensions, fakeSpawn, waitFor } from './helpers.js';
 import { ensureDirs } from '../lib/paths.js';
 import { openDb, createJob } from '../lib/db.js';
 import { createRunner } from '../lib/runner.js';
@@ -370,7 +370,7 @@ test('page: first use, as the real server says it, and then a job', async (t) =>
     return res.ok ? res.json() : res.status;
   };
   const { poll } = await open(t, { today: ask('/api/v2/today'), overview: ask('/api/v2/overview') });
-  await settle(200);
+  await waitFor(() => words('h1') === 'Set up LaunchBox'); // a real server answers when it can
   assert.equal(words('h1'), 'Set up LaunchBox');
   assert.equal($('.today').hasAttribute('aria-busy'), false);
   assert.deepEqual($$('.steps h3').map((n) => n.textContent), ['Add a project', 'Activate it', 'Pick beads']);
@@ -380,7 +380,7 @@ test('page: first use, as the real server says it, and then a job', async (t) =>
     name: 'Lint', type: 'command', cwd: '/w', params: { command: 'true' }, enabled: true, schedule: { type: 'once', at: inMin(30.4) },
   });
   await poll();
-  await settle(200);
+  await waitFor(() => words('h1') === 'Nothing needs you');
   assert.equal(words('h1'), 'Nothing needs you');
   assert.match(words('.be > div:nth-child(2)'), /^The next 10 hours\d\d:\d\dLintin 30 min$/);
   assert.equal(words('.arc div b'), 'Not known', 'this server has no usage reading');
