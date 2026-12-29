@@ -674,8 +674,9 @@ test('Plan this week opens from the list, and is not in the way of a search', as
   $('dialog').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape' }));
   assert.equal($('dialog'), null);
   const box = $('input[type=search]');
-  box.value = 'j1';
+  box.value = items()[0];
   box.dispatchEvent(new window.Event('input', { bubbles: true }));
+  assert.equal(items().length, 1, 'the search finds it');
   assert.equal(act('week'), null);
 });
 

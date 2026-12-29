@@ -3,6 +3,7 @@
 //
 //   npm run qa:v2:interactions
 //   npm run qa:v2:interactions -- --keep --headful
+//   npm run qa:v3:interactions      # the same questions to /v3 (this file with --ui v3)
 //
 // E1 (tools/qa/v2-route-walk.mjs) walks every route and measures what is
 // PAINTED. This measures what HAPPENS: dialogs, filters, the keyboard walk,
@@ -30,6 +31,8 @@ import {
   V2_DIALOGS, DIALOG_CONTRACT, evaluateDialog, evaluateFilter, evaluateKeyboardWalk,
   evaluateFocusTooltip, evaluateDegraded, evaluateRecovery, evaluateAppbarPollFocus, summarise,
 } from './interaction-rules.mjs';
+import { uiOf } from './audit-rules.mjs';
+import { driveV3 } from './v3-interactions.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, '../..');
@@ -50,10 +53,12 @@ async function pressTab(conn, { shift = false } = {}) {
 }
 
 function parseArgs(argv) {
-  const o = { keep: false, headful: false };
-  for (const a of argv) {
+  const o = { keep: false, headful: false, ui: 'v2' };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
     if (a === '--keep') o.keep = true;
     else if (a === '--headful') o.headful = true;
+    else if (a === '--ui') o.ui = uiOf(argv[++i]);
     else if (a === '-h' || a === '--help') o.help = true;
     else throw new Error(`unknown argument: ${a}`);
   }
@@ -139,9 +144,20 @@ async function seed(api) {
   return ids;
 }
 
+function report(ui, findings) {
+  const verdict = summarise(findings);
+  log('');
+  if (verdict.ok) log(`${ui} interaction gates clean`);
+  else {
+    log(`${ui} interaction gates FAILED — ${verdict.findings.length} finding(s): ${JSON.stringify(verdict.byKind)}`);
+    for (const f of verdict.findings) log(`  [${f.kind}/${f.surface}] ${f.detail}`);
+  }
+  return verdict.ok ? 0 : 1;
+}
+
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
-  if (opts.help) { log('Usage: npm run qa:v2:interactions -- [--keep] [--headful]'); return 0; }
+  if (opts.help) { log('Usage: npm run qa:v2:interactions (or qa:v3:interactions) -- [--keep] [--headful]'); return 0; }
 
   let sandbox = null;
   let browser = null;
@@ -153,11 +169,16 @@ async function main() {
     const { baseUrl, token } = sandbox;
     const api = new Api(baseUrl, token);
     log('· seeding named fixtures');
-    await seed(api);
+    const ids = await seed(api);
 
     browser = await launchBrowser({ width: 1512, height: 950, scale: 2, headful: opts.headful });
     const { page, conn } = browser;
     await conn.send('Network.enable');
+
+    if (opts.ui === 'v3') {
+      findings.push(...await driveV3({ page, conn, api, ids, base: `${baseUrl}/v3`, token, pressTab, log }));
+      return report('v3', findings);
+    }
 
     await page.goto(`${baseUrl}/v2/#token=${token}`);
     await sleep(900);
@@ -471,14 +492,7 @@ async function main() {
     log(`  ${recFindings.length ? '✗' : '✓'} ${backControls.length} control(s) after recovery`);
     for (const f of recFindings) log(`      ${f.detail}`);
 
-    const verdict = summarise(findings);
-    log('');
-    if (verdict.ok) log('interaction gates clean');
-    else {
-      log(`interaction gates FAILED — ${verdict.findings.length} finding(s): ${JSON.stringify(verdict.byKind)}`);
-      for (const f of verdict.findings) log(`  [${f.kind}/${f.surface}] ${f.detail}`);
-    }
-    return verdict.ok ? 0 : 1;
+    return report('v2', findings);
   } finally {
     if (!opts.keep) {
       try { await browser?.close(); } catch { /* already gone */ }

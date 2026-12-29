@@ -16,7 +16,9 @@
     "install:skills": "node bin/install-skills.mjs",
     "screenshots": "node tools/screenshots/capture.mjs",
     "qa:v2": "node tools/qa/v2-route-walk.mjs",
-    "qa:v2:interactions": "node tools/qa/v2-interactions.mjs"
+    "qa:v2:interactions": "node tools/qa/v2-interactions.mjs",
+    "qa:v3": "node tools/qa/v2-route-walk.mjs --ui v3",
+    "qa:v3:interactions": "node tools/qa/v2-interactions.mjs --ui v3"
   },
   "dependencies": {
     "croner": "^9.1.0",

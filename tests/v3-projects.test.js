@@ -542,6 +542,11 @@ test('what is typed in the rules stays through a poll and a refusal, and never m
   assert.ok(act('rules'), 'it can be sent again');
   await press(act('rules-undo'));
   assert.deepEqual([rule('maxFiles').value, act('rules')], ['3', null]);
+  await type(rule('maxFiles'), '5');
+  await press(act('rules-undo'));
+  assert.equal(rule('maxFiles').value, '3', 'the same rules are drawn again');
+  await go('#projects/kite');
+  await go('#projects/tidepool'); // both are known now, so the next one is drawn at once
   await type(rule('maxFiles'), '8');
   await go('#projects/kite');
   assert.equal(words('.pane h2'), 'kite');
@@ -588,7 +593,7 @@ test('Add and Plan a burst open their dialogs from the page', async (t) => {
   Object.assign(window.HTMLDialogElement.prototype, { showModal() { this.setAttribute('open', ''); }, close() { this.removeAttribute('open'); } });
   const dialog = () => $('dialog')?.getAttribute('aria-label') ?? null;
   const shut = async () => { $('dialog').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape' })); await settle(); assert.equal(dialog(), null); };
-  const { go, world } = await open(t, [project('tidepool'), project('held', { heldAt: at(7) })], { replies: { 'GET /api/v2/overview': { headroom: null }, 'GET /api/bursts': { active: null }, 'GET /api/pause': { mode: 'off' }, 'POST /api/bursts/plan': { ok: false, reason: 'x' } } });
+  const { go, world } = await open(t, [project('tidepool'), project('kite'), project('held', { heldAt: at(7) })], { replies: { 'GET /api/v2/overview': { headroom: null }, 'GET /api/bursts': { active: null }, 'GET /api/pause': { mode: 'off' }, 'POST /api/bursts/plan': { ok: false, reason: 'x' } } });
   await press(act('add'));
   assert.equal(dialog(), 'Add a project');
   await shut();

@@ -137,11 +137,15 @@ export function evaluateRoute({ route, theme, page }) {
     return findings;
   }
 
+  const host = page.host ?? '#v2-page';
   if ((page.pageTextLen ?? 0) < MIN_PAGE_TEXT_LEN) {
-    at('stranded_page', `#v2-page has ${page.pageTextLen} characters — a route must never present an empty page (claude-scheduler-7j2)`);
+    at('stranded_page', `${host} has ${page.pageTextLen} characters — a route must never present an empty page (claude-scheduler-7j2)`);
   }
   if (page.sentinelSurvived) {
-    at('stranded_page', `#v2-page still holds the sentinel stamped before this route navigated — the route never cleared the page, so this content belongs to whatever rendered before it (claude-scheduler-7l3)`);
+    at('stranded_page', `${host} still holds the sentinel stamped before this route navigated — the route never cleared the page, so this content belongs to whatever rendered before it (claude-scheduler-7l3)`);
+  }
+  if (page.loading) {
+    at('stranded_page', `${host} still shows its loading shapes — what was measured is not the page`);
   }
   if ((page.overflowPx ?? 0) > 0) {
     const wide = (page.wide ?? []).map((x) => `${x.sel} (${x.w}px wide, ${x.over}px past the edge)`).join(', ');
@@ -193,11 +197,50 @@ export const V2_ROUTES = Object.freeze([
   { name: 'settings', hash: '#settings' },
 ]);
 
-/** Fill `:projectId` / `:sessionId` from what the seeded instance actually has. */
+/**
+ * The same for /v3 (claude-scheduler-6ei.17): every page of chrome.js's PAGES, and each
+ * page again with something open in it.
+ *
+ * `from` is where the walk stands before it goes there. A v3 page keeps its frame when only
+ * the id changes (its list and scroll stay), so going from #jobs to #jobs/<id> clears nothing
+ * and the sentinel would report a page that is fine. From another page it must be cleared.
+ */
+export const V3_ROUTES = Object.freeze([
+  { name: 'today', hash: '#today', from: '#settings' },
+  { name: 'runs', hash: '#runs', from: '#today' },
+  { name: 'run', hash: '#runs/:runId', from: '#today' },
+  { name: 'jobs', hash: '#jobs', from: '#today' },
+  { name: 'job', hash: '#jobs/:jobId', from: '#today' },
+  { name: 'job-new', hash: '#jobs/new', from: '#today' },
+  { name: 'projects', hash: '#projects', from: '#today' },
+  { name: 'project', hash: '#projects/:projectId', from: '#today' },
+  { name: 'graph', hash: '#projects/:projectId?show=graph', from: '#today' },
+  { name: 'sessions', hash: '#sessions', from: '#today' },
+  { name: 'session', hash: '#sessions/:sessionId', from: '#today' },
+  { name: 'settings', hash: '#settings', from: '#today' },
+]);
+
+/**
+ * What differs between the two UIs for the walk. `iconButtons` are the controls that must
+ * have a name; v3 has no class for them, so there it is every control that shows no text.
+ * `loading` is what a v3 page shows while it reads; v2 has no such mark.
+ */
+export const WALKS = Object.freeze({
+  v2: { routes: V2_ROUTES, base: '/v2/', host: '#v2-page', iconButtons: '.iconbtn', onlyWithoutText: false, loading: null },
+  v3: { routes: V3_ROUTES, base: '/v3', host: '#page', iconButtons: 'button, a[href]', onlyWithoutText: true, loading: '.sk, [aria-busy]' },
+});
+
+/** `--ui v3` on the command line. Anything else than the two is a mistake, never the default. */
+export function uiOf(value) {
+  if (!Object.hasOwn(WALKS, value ?? '')) throw new Error(`--ui must be one of ${Object.keys(WALKS).join(', ')}, got "${value ?? ''}"`);
+  return value;
+}
+
+const ID = /:(projectId|sessionId|jobId|runId)\b/g;
+
+/** Fill `:projectId`, `:sessionId`, `:jobId` and `:runId` from what the seeded instance actually has. */
 export function resolveHash(hash, ids = {}) {
-  return hash
-    .replace(':projectId', encodeURIComponent(ids.projectId ?? ''))
-    .replace(':sessionId', encodeURIComponent(ids.sessionId ?? ''));
+  return hash.replace(ID, (_, key) => encodeURIComponent(ids[key] ?? ''));
 }
 
 /**
@@ -207,7 +250,5 @@ export function resolveHash(hash, ids = {}) {
  * already been bitten by (claude-scheduler-2wf).
  */
 export function isWalkable(route, ids = {}) {
-  if (route.hash.includes(':projectId')) return !!ids.projectId;
-  if (route.hash.includes(':sessionId')) return !!ids.sessionId;
-  return true;
+  return [...route.hash.matchAll(ID)].every(([, key]) => !!ids[key]);
 }

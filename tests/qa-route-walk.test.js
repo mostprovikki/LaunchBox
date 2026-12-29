@@ -10,15 +10,16 @@
 // taken from the /v2 stylesheets, and the route list read back out of main.js.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join, dirname } from 'node:path';
+import { JSDOM } from 'jsdom';
 import {
   AA_NORMAL, AA_LARGE, MIN_PAGE_TEXT_LEN,
   isLargeText, requiredRatio, parseColor, luminance, contrastRatio, composite,
   isStrandedLightSurface, isAllowedConsole, isAllowedRequestFailure,
   evaluateRoute, summarise, V2_ROUTES, resolveHash, isWalkable,
-  ALLOWED_CONSOLE, ALLOWED_REQUEST_FAILURES, WALK_WIDTHS,
+  ALLOWED_CONSOLE, ALLOWED_REQUEST_FAILURES, WALK_WIDTHS, SENTINEL_ATTR, V3_ROUTES, WALKS, uiOf,
 } from '../tools/qa/audit-rules.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -283,4 +284,90 @@ test('an overflow finding names the elements sticking out, so the fix knows wher
   }).filter((x) => x.kind === 'overflow');
   assert.match(f.detail, /562px/);
   assert.match(f.detail, /div\.uchips \(300px wide, 400px past the edge\).*div\.segs \(210px wide, 162px past the edge\)/);
+});
+
+// ------------------------------------------------------- /v3 (claude-scheduler-6ei.17)
+
+test('the v3 walk covers every page, and every page that can have something open', () => {
+  const pages = [...read('public/v3/chrome.js').matchAll(/\['(\w+)', '[A-Z]\w+'\]/g)].map((m) => m[1]);
+  assert.equal(pages.length, 6, 'the pages were read from PAGES');
+  const pageOf = (r) => /^#(\w+)/.exec(r.hash)[1];
+  assert.deepEqual([...new Set(V3_ROUTES.map(pageOf))].sort(), [...pages].sort());
+  // A page that takes an id draws a second page beside its list: that one needs a walk too.
+  const withId = readdirSync(join(ROOT, 'public/v3/pages')).filter((n) => /export default function \w+\(\{ id\b/.test(read(`public/v3/pages/${n}`))).map((n) => n.slice(0, -3));
+  assert.ok(withId.length >= 4, withId.join(', '));
+  assert.deepEqual([...new Set(V3_ROUTES.filter((r) => /:\w+Id/.test(r.hash)).map(pageOf))].sort(), withId.sort());
+  assert.equal(new Set(V3_ROUTES.map((r) => r.name)).size, V3_ROUTES.length, 'the names are the names of the shots');
+});
+
+test('a v3 address gets each of its ids, and without them it is skipped', () => {
+  const ids = { projectId: 'a b/c', sessionId: 's', jobId: 'j', runId: 'r' };
+  for (const route of V3_ROUTES) {
+    assert.doesNotMatch(resolveHash(route.hash, ids), /:\w/, route.name);
+    assert.equal(isWalkable(route, ids), true);
+    assert.equal(isWalkable(route, {}), !route.hash.includes(':'), route.name);
+  }
+  assert.equal(resolveHash('#projects/:projectId?show=graph', ids), '#projects/a%20b%2Fc?show=graph');
+});
+
+test('--ui takes v2 or v3 and nothing else', () => {
+  assert.equal(uiOf('v3'), 'v3');
+  for (const wrong of ['v4', '', undefined, 'toString']) assert.throws(() => uiOf(wrong), /--ui must be one of v2, v3/);
+  assert.equal(WALKS.v2.routes, V2_ROUTES);
+  assert.equal(WALKS.v3.routes, V3_ROUTES);
+  const { scripts } = JSON.parse(read('package.json'));
+  assert.equal(scripts['qa:v3'], `${scripts['qa:v2']} --ui v3`);
+  assert.equal(scripts['qa:v3:interactions'], `${scripts['qa:v2:interactions']} --ui v3`);
+});
+
+test('a page that still shows its loading shapes is not clean', () => {
+  const page = { host: '#page', pageTextLen: 500, contrast: [], stranded: [], loading: true };
+  const found = evaluateRoute({ route: 'runs', theme: 'dark', page });
+  assert.deepEqual(found.map((f) => f.kind), ['stranded_page']);
+  assert.match(found[0].detail, /^#page still shows its loading shapes/);
+  assert.deepEqual(evaluateRoute({ route: 'runs', theme: 'dark', page: { ...page, loading: false } }), []);
+});
+
+test('the driver walks the UI it was asked for, at the same widths and in both themes', () => {
+  const src = read('tools/qa/v2-route-walk.mjs');
+  assert.match(src, /const ui = WALKS\[opts\.ui\]/);
+  assert.match(src, /for \(const route of ui\.routes\)/);
+  assert.match(src, /ui: 'v2' \}/, 'without --ui it is v2, as before');
+  assert.match(src, /\['dark', 'light'\]\.map/);
+  assert.match(src, /last && !measured\.loading\) return measured/, 'it waits until the page was read');
+  // What differs comes from WALKS: an address of v2 in the code would be walked with --ui v3 too.
+  assert.doesNotMatch(src.replace(/^\s*\/\/.*$/gm, ''), /#v2-page|\/v2\/|V2_ROUTES/);
+});
+
+test('each v3 address, as it is walked, clears what the page before left', async () => {
+  // The sentinel is only honest when a page that is fine removes it. The real main.js, with
+  // a LaunchBox that refuses everything: the frame of a page must not need an answer.
+  const dom = new JSDOM(read('public/v3/index.html'), { url: 'http://127.0.0.1:43410/v3', pretendToBeVisual: true });
+  const before = { fetch: globalThis.fetch, setInterval: globalThis.setInterval };
+  globalThis.window = dom.window;
+  for (const k of ['document', 'location', 'history', 'localStorage', 'MutationObserver', 'getComputedStyle']) globalThis[k] = dom.window[k];
+  const timers = [];
+  globalThis.setInterval = (...args) => { const id = before.setInterval(...args); timers.push(id); return id; };
+  globalThis.fetch = async () => ({ ok: false, status: 500, text: async () => '{"error":"no"}' });
+  const settle = () => new Promise((r) => setTimeout(r, 15));
+  const host = document.querySelector(WALKS.v3.host);
+  try {
+    await import('../public/v3/main.js');
+    await settle();
+    const ids = { projectId: 'p', sessionId: 's', jobId: 'j', runId: 'r' };
+    for (const route of V3_ROUTES) {
+      location.hash = route.from;
+      await settle();
+      const mark = document.createElement('div');
+      mark.setAttribute(SENTINEL_ATTR, route.name);
+      host.append(mark);
+      location.hash = resolveHash(route.hash, ids);
+      await settle();
+      assert.equal(host.querySelector(`[${SENTINEL_ATTR}]`), null, `${route.name}: coming from ${route.from} the page was not cleared`);
+      assert.ok(host.textContent.trim(), `${route.name} drew something`);
+    }
+  } finally {
+    for (const id of timers) clearInterval(id);
+    Object.assign(globalThis, before);
+  }
 });

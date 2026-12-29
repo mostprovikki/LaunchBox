@@ -28,7 +28,8 @@ export const DIALOG_CONTRACT = Object.freeze([
   'closeButtonCloses',
 ]);
 
-export function evaluateDialog({ name, results }) {
+/** `without`: points this dialog does not have, by its design (V3_DIALOGS says why). */
+export function evaluateDialog({ name, results, without = [] }) {
   const findings = [];
   const at = (detail) => findings.push({ kind: 'dialog', surface: name, detail });
   if (!results) {
@@ -36,6 +37,7 @@ export function evaluateDialog({ name, results }) {
     return findings;
   }
   for (const key of DIALOG_CONTRACT) {
+    if (without.includes(key)) continue;
     if (!(key in results)) {
       // Missing is a failure, not a pass: a contract point the driver forgot
       // to measure must not read as satisfied.
@@ -170,6 +172,19 @@ export function evaluateDegraded({ controls = [], reasonPattern = /unavailable/i
   return findings;
 }
 
+/**
+ * v3 draws the reason in one #tip when the pointer is on the control. A control that is off
+ * cannot take the focus, so this is measured with a real mouse move, daemon down.
+ */
+export function evaluateHoverTip({ key, reason, shown, text }) {
+  const findings = [];
+  const at = (detail) => findings.push({ kind: 'tooltip', surface: 'daemon-down', detail });
+  if (!key || !reason) at('no control that is off with a reason was found — the tip was not measured at all');
+  else if (shown !== true) at(`${key}: the pointer on it shows no tip — the reader never sees why it is off`);
+  else if (text !== reason) at(`${key}: the tip says "${text ?? ''}", not "${reason}"`);
+  return findings;
+}
+
 /** …and recovery: the same controls must come back, or the page is stuck dead. */
 export function evaluateRecovery({ controls = [] }) {
   const findings = [];
@@ -194,7 +209,7 @@ export function evaluateRecovery({ controls = [] }) {
  * REAL polls (counted from the page's own /api/awake fetches), on the node
  * identity and document.activeElement, never inferred from a DOM dump.
  */
-export function evaluateAppbarPollFocus({ target = '#v2-awake', startedOnChip, pollsSeen = 0, sameNode, focusStillOnChip }) {
+export function evaluateAppbarPollFocus({ target = '#v2-awake', poll = '/api/awake', startedOnChip, pollsSeen = 0, sameNode, focusStillOnChip }) {
   const findings = [];
   const at = (detail) => findings.push({ kind: 'appbar-poll', surface: 'appbar', detail });
   if (startedOnChip !== true) {
@@ -202,7 +217,7 @@ export function evaluateAppbarPollFocus({ target = '#v2-awake', startedOnChip, p
     return findings;
   }
   if (pollsSeen < 2) {
-    at(`only ${pollsSeen} poll(s) of /api/awake happened while waiting on ${target} (expected 2) — the wait did not span two cycles, so nothing was proven`);
+    at(`only ${pollsSeen} poll(s) of ${poll} happened while waiting on ${target} (expected 2) — the wait did not span two cycles, so nothing was proven`);
     return findings;
   }
   if (sameNode !== true) at(`${target} was rebuilt by the poll — it is a different node than the one that had focus`);
@@ -228,3 +243,28 @@ export const V2_DIALOGS = Object.freeze([
   { name: 'burn-down', route: '#jobs', openerText: /Plan burn-down/, module: 'pages/plan-dialogs.js' },
   { name: 'burst', route: '#projects', openerText: /Burst all active/, module: 'pages/plan-dialogs.js' },
 ]);
+
+/**
+ * The same for /v3. `open` is the control that opens it, `opens` the function it calls;
+ * the tests check the list against what public/v3 exports. `close` is the button that leaves
+ * it. The last button of a dialog is never pressed.
+ */
+export const V3_DIALOGS = Object.freeze([
+  { name: 'burst', route: '#projects/:projectId', open: '[data-act="burst"]', opens: 'openBurst', close: '[data-act="cancel"]' },
+  { name: 'week', route: '#jobs', open: '[data-act="week"]', opens: 'openWeek', close: '[data-act="cancel"]' },
+  { name: 'add-project', route: '#projects', open: '.lh [data-act="add"]', opens: 'openAdd', close: '[data-act="cancel"]' },
+  // One field and its list, like every search box of this kind: Escape or a click beside it closes it.
+  { name: 'search', route: '#today', open: '#side [data-act="search"]', opens: 'openPalette', close: null, without: ['closeButtonCloses'] },
+  { name: 'cleanup', route: '#settings', open: '[data-act="danger"][data-v="cleanup"]', opens: 'openAsk', close: '[data-act="close"]' },
+  { name: 'uninstall', route: '#settings', open: '[data-act="danger"][data-v="uninstall"]', opens: 'openAsk', close: '[data-act="close"]' },
+]);
+
+/** The lists of /v3 with a search box: [address, what is typed, one row]. */
+export const V3_FILTERS = Object.freeze([
+  ['#jobs', 'alpha', '.ls .irow'],
+  ['#runs', 'alpha', '.ls .item'],
+  ['#sessions', 'basket', '.ls .item'],
+]);
+
+/** What /v3 says on a control while LaunchBox does not answer (offReason in public/v3/chrome.js). */
+export const V3_OFF = /not answering|signed out/i;

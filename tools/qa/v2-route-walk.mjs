@@ -6,6 +6,7 @@
 //   npm run qa:v2 -- --shots DIR  # also save a PNG per route, theme and width
 //   npm run qa:v2 -- --url URL    # walk an instance that is ALREADY running
 //   npm run qa:v2 -- --json FILE  # also write the findings as JSON
+//   npm run qa:v3                 # the same walk over /v3 (this file with --ui v3)
 //
 // Walks every route main.js registers, in BOTH themes, and checks four things
 // per route — WCAG AA contrast, light surfaces stranded in dark mode,
@@ -39,7 +40,7 @@ import { launchBrowser, sleep } from '../screenshots/cdp.mjs';
 import { Api, buildFixtureRepos, buildFixtureSessions, waitFor } from '../screenshots/seed.mjs';
 import { qaPort, assertPortFree, waitForOwnSandbox } from './sandbox-port.mjs';
 import {
-  V2_ROUTES, resolveHash, isWalkable, evaluateRoute, summarise,
+  WALKS, uiOf, resolveHash, isWalkable, evaluateRoute, summarise,
   AA_NORMAL, AA_LARGE, LARGE_PX, LARGE_BOLD_PX, LARGE_BOLD_WEIGHT,
   STRANDED_MIN_ALPHA, STRANDED_MIN_LUM, STRANDED_MIN_W, STRANDED_MIN_H,
   MIN_PAGE_TEXT_LEN, SENTINEL_ATTR, WALK_WIDTHS,
@@ -52,7 +53,7 @@ const PORT = qaPort('route-walk', { repo: REPO }); // tools/qa/sandbox-port.mjs:
 const log = (m) => process.stdout.write(m + '\n');
 
 function parseArgs(argv) {
-  const opts = { keep: false, url: null, json: null, headful: false, shots: null };
+  const opts = { keep: false, url: null, json: null, headful: false, shots: null, ui: 'v2' };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--keep') opts.keep = true;
@@ -60,6 +61,7 @@ function parseArgs(argv) {
     else if (a === '--url') opts.url = argv[++i];
     else if (a === '--json') opts.json = argv[++i];
     else if (a === '--shots') opts.shots = argv[++i];
+    else if (a === '--ui') opts.ui = uiOf(argv[++i]);
     else if (a === '-h' || a === '--help') opts.help = true;
     else throw new Error(`unknown argument: ${a}`);
   }
@@ -97,7 +99,7 @@ async function settleAndMeasure(page, probe) {
     // Two consecutive equal readings at or above the threshold: the route has
     // filled and stopped changing. Equality alone is not enough — a page that
     // has not started filling is also "unchanged".
-    if (len >= MIN_PAGE_TEXT_LEN && len === last) return measured;
+    if (len >= MIN_PAGE_TEXT_LEN && len === last && !measured.loading) return measured;
     last = len;
     await sleep(SETTLE_STEP_MS);
     measured = await page.eval(new Function(`return ${probe}`));
@@ -110,22 +112,22 @@ async function settleAndMeasure(page, probe) {
 // as its first act (public/v2/ui.js clear()) without replacing the element,
 // so this marker survives a same-document hash navigation until the route's
 // own clear(page) call removes it — see audit-rules.mjs's SENTINEL_ATTR.
-async function stampSentinel(page, value) {
-  await page.eval((attr, val) => {
-    const p = document.querySelector('#v2-page');
+async function stampSentinel(page, host, value) {
+  await page.eval((sel, attr, val) => {
+    const p = document.querySelector(sel);
     if (!p) return;
     const s = document.createElement('div');
     s.setAttribute(attr, val);
     s.style.cssText = 'position:absolute;width:0;height:0;overflow:hidden;';
     p.appendChild(s);
-  }, SENTINEL_ATTR, value);
+  }, host, SENTINEL_ATTR, value);
 }
 
 // True if the marker `stampSentinel` planted before this route navigated is
 // STILL on the page — meaning #v2-page was never cleared, so whatever text is
 // on screen belongs to the previous route, not this one.
-async function sentinelSurvived(page, attr, value) {
-  return page.eval((a, v) => !!document.querySelector(`#v2-page [${a}="${v}"]`), attr, value);
+async function sentinelSurvived(page, host, attr, value) {
+  return page.eval((h, a, v) => !!document.querySelector(`${h} [${a}="${v}"]`), host, attr, value);
 }
 
 function probeSource(thresholds) {
@@ -168,7 +170,9 @@ function probeSource(thresholds) {
   };
 
   const out = { contrast: [], stranded: [], unnamedIconButtons: [], overflowPx: 0, pageTextLen: 0 };
-  const page = document.querySelector('#v2-page');
+  const page = document.querySelector(T.host);
+  out.host = T.host;
+  out.loading = !!(T.loading && page && page.querySelector(T.loading));
   out.pageTextLen = ((page && page.innerText) || '').trim().length;
   out.overflowPx = document.documentElement.scrollWidth - document.documentElement.clientWidth;
   if (out.overflowPx > 0) {
@@ -201,8 +205,9 @@ function probeSource(thresholds) {
   }
   const isDark = document.documentElement.dataset.theme === 'dark';
 
-  for (const b of document.querySelectorAll('.iconbtn')) {
+  for (const b of document.querySelectorAll(T.iconButtons)) {
     if (!vis(b)) continue;
+    if (T.onlyWithoutText && (b.innerText || '').trim()) continue;
     if (!(b.getAttribute('aria-label') || '').trim()) out.unnamedIconButtons.push(sel(b));
   }
 
@@ -335,7 +340,10 @@ async function seedForWalk(api) {
       schedule: { type: 'cron', expr: '0 3 * * *' }, params: { command: 'true' },
     });
     const job = (await api.get('/api/jobs')).jobs[0];
-    if (job) await api.post(`/api/jobs/${job.id}/run`, {});
+    if (job) {
+      ids.jobId = job.id;
+      ids.runId = (await api.post(`/api/jobs/${job.id}/run`, {}))?.id;
+    }
   } catch (err) {
     log(`  ! could not seed a job: ${err.message}`);
   }
@@ -355,10 +363,11 @@ async function seedForWalk(api) {
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
   if (opts.help) {
-    log('Usage: npm run qa:v2 -- [--url URL] [--json FILE] [--shots DIR] [--keep] [--headful]');
+    log('Usage: npm run qa:v2 (or qa:v3) -- [--url URL] [--json FILE] [--shots DIR] [--keep] [--headful]');
     return 0;
   }
 
+  const ui = WALKS[opts.ui];
   let sandbox = null;
   let browser = null;
   const routeFindings = [];
@@ -408,14 +417,14 @@ async function main() {
     });
 
     if (sandbox) {
-      await page.goto(`${baseUrl}/v2/#token=${sandbox.token}`);
+      await page.goto(`${baseUrl}${ui.base}#token=${sandbox.token}`);
       await sleep(900);
     } else {
-      await page.goto(`${baseUrl}/v2/`);
+      await page.goto(`${baseUrl}${ui.base}`);
       await sleep(900);
     }
 
-    const probe = probeSource(THRESHOLDS);
+    const probe = probeSource({ ...THRESHOLDS, host: ui.host, iconButtons: ui.iconButtons, onlyWithoutText: ui.onlyWithoutText, loading: ui.loading });
     const [fullWidth, ...narrow] = WALK_WIDTHS;
     const passes = [
       ...['dark', 'light'].map((theme) => ({ width: fullWidth, theme })),
@@ -425,7 +434,7 @@ async function main() {
       log(`\n· theme: ${theme} @ ${width}px`);
       await conn.send('Emulation.setDeviceMetricsOverride', { width, height: 950, deviceScaleFactor: 2, mobile: false });
       await page.eval((t) => { document.documentElement.setAttribute('data-theme', t); }, theme);
-      for (const route of V2_ROUTES) {
+      for (const route of ui.routes) {
         const name = width === fullWidth ? route.name : `${route.name}@${width}`;
         if (!isWalkable(route, ids)) {
           skipped.push(`${name} (${theme}) — no id available to deep-link with`);
@@ -433,10 +442,15 @@ async function main() {
           continue;
         }
         const sentinel = `${theme}:${name}:${Date.now()}:${Math.random().toString(36).slice(2)}`;
-        await stampSentinel(page, sentinel);
-        await page.goto(`${baseUrl}/v2/${resolveHash(route.hash, ids)}`);
+        if (route.from) {
+          // Stand on another page first, and let it draw: see V3_ROUTES.
+          await page.goto(`${baseUrl}${ui.base}${route.from}`);
+          await sleep(SETTLE_STEP_MS);
+        }
+        await stampSentinel(page, ui.host, sentinel);
+        await page.goto(`${baseUrl}${ui.base}${resolveHash(route.hash, ids)}`);
         const measured = await settleAndMeasure(page, probe);
-        const stale = await sentinelSurvived(page, SENTINEL_ATTR, sentinel);
+        const stale = await sentinelSurvived(page, ui.host, SENTINEL_ATTR, sentinel);
         if (opts.shots) {
           await mkdir(opts.shots, { recursive: true });
           await writeFile(join(opts.shots, `${route.name}-${theme}-${width}.png`), await page.screenshot());
@@ -458,9 +472,9 @@ async function main() {
       log('');
     }
     if (verdict.ok) {
-      log(`route walk clean — ${V2_ROUTES.length} routes × 2 themes at ${WALK_WIDTHS[0]}px + dark at ${WALK_WIDTHS.slice(1).join(", ")}px, ${skipped.length} skipped`);
+      log(`${opts.ui} route walk clean — ${ui.routes.length} routes × 2 themes at ${WALK_WIDTHS[0]}px + dark at ${WALK_WIDTHS.slice(1).join(", ")}px, ${skipped.length} skipped`);
     } else {
-      log(`route walk FAILED — ${verdict.findings.length} finding(s): ${JSON.stringify(verdict.byKind)}`);
+      log(`${opts.ui} route walk FAILED — ${verdict.findings.length} finding(s): ${JSON.stringify(verdict.byKind)}`);
       for (const f of verdict.findings) log(`  [${f.route}/${f.theme}] ${f.kind}: ${f.detail}`);
     }
     if (opts.json) {

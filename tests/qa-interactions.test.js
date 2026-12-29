@@ -7,13 +7,15 @@
 // of E2's first seven findings were exactly that, in my own harness.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join, dirname } from 'node:path';
 import {
   DIALOG_CONTRACT, V2_DIALOGS, evaluateDialog, evaluateFilter, hasVisibleFocusIndicator,
   evaluateKeyboardWalk, evaluateFocusTooltip, evaluateDegraded, evaluateRecovery, evaluateAppbarPollFocus, summarise,
+  V3_DIALOGS, V3_FILTERS, V3_OFF, evaluateHoverTip,
 } from '../tools/qa/interaction-rules.mjs';
+import { V3_ROUTES } from '../tools/qa/audit-rules.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
@@ -316,4 +318,70 @@ test('appbar-poll focus: the chip must be the same node, still focused, after tw
 test('appbar-poll focus: the driver measures a pause seg as well as the chip (btv.18)', () => {
   const src = read('tools/qa/v2-interactions.mjs');
   assert.match(src, /for \(const target of \[[^\]]*'#v2-awake'[^\]]*'\.segs \.seg'[^\]]*\]\)/);
+});
+
+// ------------------------------------------------------- /v3 (claude-scheduler-6ei.17)
+
+const v3 = readdirSync(join(ROOT, 'public/v3'), { recursive: true }).filter((n) => n.endsWith('.js')).map((n) => read(join('public/v3', n)));
+
+test('every dialog of v3 is covered, by the control that opens it', () => {
+  // openFrame is the box round the others.
+  const exported = v3.flatMap((src) => [...src.matchAll(/export (?:function|const) (open\w+)/g)].map((m) => m[1])).filter((n) => n !== 'openFrame');
+  assert.ok(exported.length >= 4, exported.join(', '));
+  // Settings has two dialogs of its own, one for each word of REMOVE.
+  assert.deepEqual([...new Set(V3_DIALOGS.map((d) => d.opens))].sort(), [...exported, 'openAsk'].sort());
+  const settings = read('public/v3/pages/settings.js');
+  const words = [...settings.slice(settings.indexOf('const REMOVE = {')).split('\n};')[0].matchAll(/^ {2}(\w+): \{$/gm)].map((m) => m[1]);
+  assert.deepEqual(V3_DIALOGS.filter((d) => d.opens === 'openAsk').map((d) => /data-v="(\w+)"/.exec(d.open)[1]), words);
+  const all = v3.join('\n');
+  for (const d of V3_DIALOGS) {
+    for (const sel of [d.open, d.close].filter(Boolean)) {
+      const act = /data-act="([\w-]+)"/.exec(sel)[1];
+      assert.match(all, new RegExp(`btn\\('${act}'|data-act="${act}"`), `${d.name}: nothing has data-act="${act}"`);
+    }
+    assert.ok(V3_ROUTES.some((r) => r.hash === d.route), `${d.name} stands on a page that is walked`);
+  }
+});
+
+test('only the search box may lack a close button, and only that point is left out', () => {
+  assert.deepEqual(V3_DIALOGS.filter((d) => d.without || !d.close).map((d) => [d.name, d.without]), [['search', ['closeButtonCloses']]]);
+  const results = { ...allTrue(), closeButtonCloses: undefined };
+  assert.deepEqual(evaluateDialog({ name: 'search', results, without: ['closeButtonCloses'] }), []);
+  assert.equal(evaluateDialog({ name: 'search', results }).length, 1);
+  assert.equal(evaluateDialog({ name: 'search', results: { ...results, escapeCloses: false }, without: ['closeButtonCloses'] }).length, 1);
+});
+
+test('every list of v3 with a search box is filtered once', () => {
+  const withBox = readdirSync(join(ROOT, 'public/v3/pages')).filter((n) => read(`public/v3/pages/${n}`).includes('type="search"')).map((n) => `#${n.slice(0, -3)}`);
+  assert.deepEqual(V3_FILTERS.map(([route]) => route).sort(), withBox.sort());
+});
+
+test('a control that is off shows why under the pointer', () => {
+  const ok = { key: 'save', reason: 'LaunchBox is not answering.', shown: true, text: 'LaunchBox is not answering.' };
+  assert.deepEqual(evaluateHoverTip(ok), []);
+  assert.match(evaluateHoverTip({ ...ok, shown: false })[0].detail, /shows no tip/);
+  assert.match(evaluateHoverTip({ ...ok, text: 'Save' })[0].detail, /says "Save"/);
+  assert.match(evaluateHoverTip({})[0].detail, /not measured at all/);
+});
+
+test('the reason the v3 gate looks for is the one v3 gives', () => {
+  const reasons = [...read('public/v3/chrome.js').matchAll(/if \(state === '\w+'\) return '([^']+)'/g)].map((m) => m[1]);
+  assert.equal(reasons.length, 2);
+  for (const r of reasons) assert.match(r, V3_OFF);
+});
+
+test('the v3 driver: real keys and mouse, the frame poll of the page, and no last button', () => {
+  const src = read('tools/qa/v3-interactions.mjs');
+  assert.match(src, /Input\.dispatchKeyEvent/);
+  assert.match(src, /Input\.dispatchMouseEvent/);
+  assert.match(src, /Input\.insertText/);
+  const walk = src.slice(src.indexOf("log('\\n· keyboard walk"), src.indexOf("log('\\n· LaunchBox does not answer"));
+  assert.match(walk, /pressTab\(conn\)/);
+  assert.doesNotMatch(walk, /\.focus\(\)/, ':focus-visible is not applied to a focus made by a script');
+  const chrome = read('public/v3/chrome.js');
+  const ms = /const FRAME_POLL_MS = ([\d_]+)/.exec(src)[1];
+  assert.ok(chrome.includes(`const POLL_MS = ${ms};`), 'it waits for the poll as long as the frame does');
+  assert.ok(chrome.includes(`api('GET', '${/const FRAME_POLL = '([^']+)'/.exec(src)[1]}')`));
+  assert.doesNotMatch(src, /data-act="(?:send|really|merge|discard)"/, 'it opens dialogs and leaves them');
+  assert.match(read('tools/qa/v2-interactions.mjs'), /if \(opts\.ui === 'v3'\) \{\s*findings\.push\(\.\.\.await driveV3\(/);
 });
