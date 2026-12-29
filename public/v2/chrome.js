@@ -7,7 +7,7 @@
 // — wave-2 agents and the E1 QA gate key off them; do not rename.
 
 import {
-  api, onAuthState, getAuthState, FAILURE_COPY, failureToast, degradedReason, guardedSubmit,
+  api, onAuthState, getAuthState, FAILURE_COPY, failureToast, degradedReason,
 } from './api.js';
 import { el, iconBtn, setDisabledReason, toast } from './ui.js';
 import { usageChips } from './usage-chips.js';
@@ -376,27 +376,22 @@ function renderChips() {
   });
 }
 
-// LaunchBox's own limits changed (lib/guard-files.js): no bead starts until the owner approves.
-// Kept while nothing changed, so the 15 s poll does not take focus off the button.
+// LaunchBox's own limits changed (lib/guard-files.js): no bead starts until the owner approves,
+// at a start (lib/live-check.js): not on a page that a bead may have changed.
 function renderGuardBanner(banner) {
   const key = `guards:${guardState.digest}`;
   if (banner.dataset.shows === key) return;
   const files = guardState.changed ?? [];
   const more = files.length > 3 ? ` and ${files.length - 3} more` : '';
-  const btn = el('button', { type: 'button', class: 'btn', 'data-mutating': true, 'data-act': 'approve-guards' }, 'Approve');
-  btn.addEventListener('click', () => guardedSubmit(btn, async () => {
-    guardState = await api('POST', '/api/v2/guards/approve', { digest: guardState.digest });
-    renderBanner();
-  }, toast).then(poll));
   banner.className = 'appbanner appbanner--warn';
   banner.innerHTML = '';
   banner.appendChild(el('span', {}, [
     el('b', {}, 'No bead can start.'),
     ...(guardState.approvedAt
-      ? [' LaunchBox’s own limits changed since you approved them: ', el('span', { class: 'mono' }, files.slice(0, 3).join(', ')), `${more}. If you did not expect that, look at the change first.`]
+      ? [' LaunchBox’s own limits changed since you approved them: ', el('span', { class: 'mono' }, files.slice(0, 3).join(', ')), `${more}.`]
       : [' LaunchBox’s own limits (what a bead may read, change and merge) need your approval once.']),
+    ' To read and approve them, restart LaunchBox in its terminal.',
   ]));
-  banner.appendChild(el('span', { class: 'appbanner__act' }, btn));
   banner.dataset.shows = key;
   banner.hidden = false;
 }

@@ -154,6 +154,13 @@ const wait = (beadId, h, o = {}) => ({
 const needs = ({ waiting = [], handedBack = [], failedRuns = [], projects = [proj()], dismissed } = {}) =>
   needsList({ inbox: { waiting, handedBack }, failedRuns, projects, dismissed });
 
+test('needs: a branch that changes LaunchBox’s own pages or code is never just "ready to merge"', () => {
+  const kind = (o) => needs({ waiting: [wait('al-1', 1, o)] }).items[0].kind;
+  assert.equal(kind({ live: ['public/v3/ui.js'] }), 'look-closer');
+  assert.equal(kind({ live: [] }), 'ready-to-merge');
+  assert.equal(kind({ live: ['public/v3/ui.js'], gates: 'failed' }), 'checks-failed');
+});
+
 test('needs: every kind, in the order of the README', () => {
   const ask = { waitsForOk: true };
   const out = needs({

@@ -94,13 +94,21 @@ export function rowOf(item, now) {
     text: textOf(item),
     said: branch ? item.handedBack?.reason ?? null : group === 'bead' ? item.reason ?? 'The run left no message.' : null,
     asks: actions === ASK,
-    reasons: branch && item.triage ? reasonLines(item.triage) : [],
+    reasons: branch ? [...liveLines(item.live), ...(item.triage ? reasonLines(item.triage) : [])] : [],
     triage: branch && item.triage ? outcomeLabel(item.triage) : null,
     checks: !branch ? null
       : item.gates === 'passed' ? ['g-ok', 'check', 'Checks passed']
         : item.gates === 'failed' ? ['g-bad', 'x', 'Checks failed'] : ['g-warn', 'fail', 'Not checked'],
     size: branch ? sizeOf(item.shortstat) : null,
   };
+}
+
+/** Why a branch of LaunchBox itself needs a closer look (lib/live-check.js). */
+function liveLines(live) {
+  if (!live?.length) return [];
+  const more = live.length > 3 ? ` and ${live.length - 3} more` : '';
+  const what = live.some((p) => p.startsWith('public/')) ? 'the pages you see here' : 'what LaunchBox does';
+  return [`This branch changes ${what}: ${live.slice(0, 3).join(', ')}${more}. It could mislead you, so read it. It is live only after you restart LaunchBox and approve it there.`];
 }
 
 /** The row to open when `gone` left the list: the one after it, or the one before. */

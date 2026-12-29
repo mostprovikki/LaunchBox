@@ -11,7 +11,7 @@ At its core it's a friendly frontend for cron-style jobs. Job *types* are plugga
 ```
 
 Installs deps, builds the approval helper, writes
-`~/Library/LaunchAgents/com.launchbox.plist` (RunAtLoad + KeepAlive) and starts the daemon. Needs node 24+.
+`~/Library/LaunchAgents/com.launchbox.plist` (RunAtLoad + KeepAlive) and starts the daemon. Needs node 26+.
 
 **Open the UI with the CLI, not a bookmark:**
 
@@ -77,8 +77,8 @@ Four layers, smallest first:
    forward, an `ssh -R`, a VPN misconfig.
 
 On top of that, these **high-power actions** additionally require Touch ID or your login password:
-creating or editing a job, activating a project, merging or discarding a bead branch, approving
-changed limits (below), `POST /api/cleanup`, `POST /api/uninstall`, and **any change to
+creating or editing a job, activating a project, merging or discarding a bead branch, starting
+LaunchBox with changed files (below), `POST /api/cleanup`, `POST /api/uninstall`, and **any change to
 `claudePath` or `bdPath`** — those name executables, so repointing one would make every existing
 job run a different binary without creating a job at all. Approving one job opens a 5-minute window
 for further job edits; none of the others ever ride that window, because a grace window is also an
@@ -87,8 +87,21 @@ attack window.
 **LaunchBox's own limits are locked** (`lib/guard-files.js`). What a bead run may read, change and
 merge is decided by code in this repo, and this repo's own beads run under it. So a bead run cannot
 write those files or their tests, LaunchBox does not merge a branch that changes one (review it and
-merge it by hand), and no bead starts until you approve the change with Touch ID. A new install and
-any update that changes these files asks once, in a bar at the top of the page.
+merge it by hand), and no bead starts until you approve the change.
+
+**Changed files are live only after you have read them** (`start.mjs`, `lib/live-check.js`). A bead
+may still change the pages and `server.js`, and such a change could name one project and act on
+another, or put false words in the Touch ID prompt. So `npm start` compares LaunchBox's own files
+with the copy you approved. When one differs, it does not start until you:
+
+1. read the changes, on a page it opens;
+2. type `I have read the UI edits` (or `code edits`, or `UI and code edits`) and the two words
+   from the end of that page, which are new each time;
+3. give Touch ID.
+
+The pages you see come from the approved copy, so a merge changes nothing until then. The
+background service has no terminal to ask in: it waits, and you approve with
+`node start.mjs approve`. Not covered: the packages in `node_modules`.
 
 What this deliberately does **not** defend against: code already running as you. Such code can run
 your command directly instead of asking the scheduler to schedule it, so gating the API buys little

@@ -412,6 +412,12 @@ test('run again: a refusal keeps the answer, unless it is on the bead already', 
   assert.equal(wrote().at(-1).name, bd('retry'), 'the answer is not added twice');
 });
 
+test('a branch that changes these pages says so in its row, before Claude’s own reasons', async (t) => {
+  await open(t, [branch('look-closer', 1, { live: ['lib/a.js', 'public/v3/<b>.js', 'server.js', 'start.mjs'] })]);
+  assert.match(words('.need.open .quote'), /^This branch changes the pages you see here: lib\/a\.js, public\/v3\/<b>\.js, server\.js and 1 more\. It could mislead you, so read it\. It is live only after you restart LaunchBox and approve it there\.$/);
+  assert.equal(offered()[0], 'See changes');
+});
+
 test('a start that is refused is said in whole sentences, also in the words of the server', () => {
   const said = (code, error, more) => refusal('again', { code, data: { error, ...more } });
   assert.equal(said('at-limit', "at this project's limit of 1 run at once — 2 ready bead(s) wait for the next poll", { noted: true }),

@@ -38,11 +38,12 @@ import { fitOf, isOneLabel, isSchedulerActor } from './lib/beads.js';
 import { createBranches } from './lib/branches.js';
 import { branchDiff } from './lib/branch-diff.js';
 import { runHooksDir } from './lib/run-profile.js';
-import { approveGuards, guardProblem, guardStatus } from './lib/guard-files.js';
+import { guardProblem, guardStatus } from './lib/guard-files.js';
 import { noteVerdict, matchesAlways, DEFAULT_CAPS, SHADOW_NEEDED } from './lib/triage-rules.js';
 import { createTriage } from './lib/triage.js';
 import { inboxItems, recordHold, knownBead, latestBeadRun, HOLD_DAYS, triageForTip, triageView, beadTitles } from './lib/inbox.js';
 import {
+  loadBeadRunSkill,
   createProjects, parseProjectConfig, pinDeclaration, rejectedConfig, CONFIG_FILE, isRefTampered, retryCapped,
   DEFAULT_POLL_SEC as BEADS_DEFAULT_POLL_SEC, POLL_FLOOR_SEC as BEADS_POLL_FLOOR_SEC,
 } from './lib/projects.js';
@@ -411,6 +412,8 @@ export function createApp({
   // Clock for the spend rollup and visit stamps only; injectable so a test can
   // pin the 7-day boundary and the 30-minute visit gap exactly.
   clock = () => Date.now(),
+  // start.mjs passes the approved copy, so a page changed on disk is not live (lib/live-check.js).
+  publicDir = join(ROOT, 'public'),
 }) {
   const app = express();
 
@@ -518,11 +521,11 @@ export function createApp({
   // before. Deliberately unauthenticated, same as the rest of `public/`: the
   // page has to load before it can explain a missing/invalid token.
   app.get('/v2', (req, res) => {
-    res.sendFile(join('public', 'v2', 'index.html'), { root: ROOT });
+    res.sendFile(join('v2', 'index.html'), { root: publicDir });
   });
   // v3 is built beside v2 (claude-scheduler-6ei); an exact route for the same reason.
   app.get('/v3', (req, res) => {
-    res.sendFile(join('public', 'v3', 'index.html'), { root: ROOT });
+    res.sendFile(join('v3', 'index.html'), { root: publicDir });
   });
 
   // ------------------------------------------------------ the cutover (axg)
@@ -535,7 +538,7 @@ export function createApp({
   // Ahead of express.static, which would otherwise answer
   // `/` first (404, now that public/ holds no index). Only the literal root is matched.
   app.get('/', (req, res) => {
-    res.sendFile(join('public', 'v2', 'index.html'), { root: ROOT });
+    res.sendFile(join('v2', 'index.html'), { root: publicDir });
   });
 
   app.get('/v1', (req, res) => {
@@ -550,8 +553,8 @@ export function createApp({
   // manager or a stray `ln -s` would be followed straight out of the root and
   // served to anyone who can reach the port. There are none today; this makes that
   // a checked property rather than a hope.
-  assertNoSymlinks(join(ROOT, 'public'));
-  app.use(express.static(join(ROOT, 'public')));
+  assertNoSymlinks(publicDir);
+  app.use(express.static(publicDir));
 
   // ---------------- Layer 2: human presence on high-power actions
   //
@@ -2209,29 +2212,10 @@ export function createApp({
   });
 
   // The seal on LaunchBox's own limits (lib/guard-files.js, claude-scheduler-2g5). While it does
-  // not match, no bead or reviewer run starts.
+  // not match, no bead or reviewer run starts. Approved only at a start (lib/live-check.js):
+  // a page a bead may have written cannot be where its change is approved.
   app.get('/api/v2/guards', (req, res) => {
     res.json(guardStatus());
-  });
-
-  app.post('/api/v2/guards/approve', async (req, res) => {
-    const seen = guardStatus();
-    if (seen.ok) return res.json(seen);
-    // The digest is what the page showed. Files that moved since are not what the owner read.
-    if (req.body?.digest !== seen.digest) {
-      return res.status(409).json({ code: 'guards-changed', error: 'the files changed since this page showed them; look again' });
-    }
-    const what = seen.changed.length ? seen.changed.join(', ') : 'all of them, for the first time';
-    if (!await approve(req, res, {
-      action: 'guards.approve',
-      detail: `run beads under LaunchBox's changed limits: ${what}`,
-      grace: false,
-    })) return;
-    try {
-      res.json(approveGuards(seen.digest));
-    } catch (err) {
-      res.status(err?.code === 'guards-changed' ? 409 : 500).json({ error: err?.message ?? String(err), code: err?.code ?? null });
-    }
   });
 
   app.delete('/api/v2/projects/:id/branches/:name', async (req, res) => {
@@ -2994,11 +2978,12 @@ export function createApp({
   return app;
 }
 
-export async function main() {
+export async function main({ publicDir } = {}) {
   const nodeProblem = nodeVersionProblem();
   if (nodeProblem) { console.error(nodeProblem); process.exit(1); }
   const blocked = legacyInstallBlocks({ legacy: legacyDataDir(), current: dataDir(), explicit: explicitDataDir() });
   if (blocked) { console.error(blocked); process.exit(1); }
+  loadBeadRunSkill();
   ensureDirs();
   const db = openDb(dbPath());
   hardenDataFiles();
@@ -3170,7 +3155,7 @@ export async function main() {
   // declared after, and moving the use above the declaration cost a TDZ
   // ReferenceError that stopped the daemon booting at all — caught by running it.
   const port = Number(env('PORT')) || PORT_BASE;
-  const app = createApp({ db, runner, scheduler, extensions, awake, usage, budget, pause, projects, beads, branches, burst, sessions, approval, originPort: port });
+  const app = createApp({ db, runner, scheduler, extensions, awake, usage, budget, pause, projects, beads, branches, burst, sessions, approval, originPort: port, publicDir });
   // Deliberately no callback arg here: Express's app.listen(port, host, cb) wraps
   // cb with once() and registers it via BOTH server.once('error', done) and
   // server.listen(..., done) — so on EADDRINUSE the "success" callback fires
@@ -3205,4 +3190,9 @@ export async function main() {
   return server;
 }
 
-if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) main();
+// Directly only for a throwaway data dir (tests, QA). The real one goes through start.mjs, which
+// asks the owner about changed files before this one is loaded.
+if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
+  if (explicitDataDir()) main();
+  else { console.error('Start LaunchBox with:  npm start'); process.exit(1); }
+}

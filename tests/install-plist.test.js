@@ -29,7 +29,7 @@ test('a tool dir with & and < still yields a valid plist with the exact path', (
   execFileSync('plutil', ['-lint', plist]);
   assert.equal(extract(plist, 'Label'), 'com.launchbox');
   assert.equal(extract(plist, 'ProgramArguments.0'), '/opt/node & co/bin/node');
-  assert.equal(extract(plist, 'ProgramArguments.1'), `${toolDir}/server.js`);
+  assert.equal(extract(plist, 'ProgramArguments.1'), `${toolDir}/start.mjs`);
   assert.equal(extract(plist, 'WorkingDirectory'), toolDir);
   assert.equal(extract(plist, 'StandardOutPath'), `${dataDir}/daemon.log`);
   assert.equal(extract(plist, 'StandardErrorPath'), `${dataDir}/daemon.log`);

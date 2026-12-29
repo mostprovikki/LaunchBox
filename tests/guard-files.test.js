@@ -44,7 +44,7 @@ test('the list names itself, the run limits, the merge checks, Touch ID and the 
 
 test('a path matches however it is spelled on a disk that ignores letter case', () => {
   for (const p of ['lib/run-profile.js', 'LIB/Run-Profile.JS', './lib/run-profile.js', 'lib/to\u212aen.js']) assert.ok(isLockedPath(p), p);
-  for (const p of ['server.js', 'lib/projects.js', 'lib/run-profile.js.md', 'x/lib/run-profile.js']) assert.equal(isLockedPath(p), false, p);
+  for (const p of ['server.js', 'lib/projects.js', 'public/v3/ui.js', 'lib/run-profile.js.md', 'x/lib/run-profile.js']) assert.equal(isLockedPath(p), false, p);
 });
 
 // ------------------------------------------------------- the lock on a run
@@ -126,6 +126,18 @@ test('a spelling that lands on the locked file is refused too', async (t) => {
   git(['update-index', '--add', '--cacheinfo', `100644,${blob},LIB/Run-Profile.js`]);
   git(['update-ref', 'refs/heads/scheduler/x--case', git(['commit-tree', git(['write-tree']), '-p', 'main', '-m', 'case'])]);
   await assert.rejects(createBranches().mergeFastForward(dir, 'scheduler/x--case'), { code: 'guard-files' });
+});
+
+test('a listed branch says which of LaunchBox’s own pages and code it changes, in this repo only', async (t) => {
+  const dir = launchBoxRepo(t);
+  branch(dir, 'scheduler/x--page', () => { put(dir, 'public/v3/ui.js', 'x\n'); put(dir, 'server.js', 'x\n'); put(dir, 'README.md', 'x\n'); });
+  branch(dir, 'scheduler/x--docs', () => put(dir, 'README.md', 'y\n'));
+  const live = Object.fromEntries((await createBranches().list(dir)).map((r) => [r.beadId, r.live]));
+  assert.deepEqual(live, { page: ['public/v3/ui.js', 'server.js'], docs: [] });
+  const other = tmp(t, 'cs-guard-other-');
+  g(other, 'init', '-q', '-b', 'main'); put(other, 'server.js', 'a\n'); g(other, 'add', '-A'); g(other, 'commit', '-q', '-m', 'init');
+  branch(other, 'scheduler/x--page', () => put(other, 'server.js', 'b\n'));
+  assert.deepEqual((await createBranches().list(other))[0].live, []);
 });
 
 test('an ordinary LaunchBox branch still merges, and another repo is not affected', async (t) => {

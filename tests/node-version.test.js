@@ -31,7 +31,7 @@ test('this test run itself is on Node 26 or later', () => {
 
 test('the daemon checks the runtime before it touches anything', () => {
   const src = read('server.js');
-  const body = src.slice(src.indexOf('export async function main() {'));
+  const body = src.slice(src.indexOf('export async function main('));
   const first = body.split('\n')[1].trim();
   assert.match(first, /^const nodeProblem = nodeVersionProblem\(\);/, 'first line of main()');
   assert.match(body.split('\n')[2], /if \(nodeProblem\) \{ console\.error\(nodeProblem\); process\.exit\(1\); \}/);

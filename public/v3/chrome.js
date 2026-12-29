@@ -119,10 +119,10 @@ function banner() {
     const files = g.changed ?? [];
     const more = files.length > 3 ? ` and ${files.length - 3} more` : '';
     const why = g.approvedAt
-      ? ` LaunchBox’s own limits changed since you approved them: <span class="mono">${esc(files.slice(0, 3).join(', '))}</span>${more}. If you did not expect that, look at the change first.`
+      ? ` LaunchBox’s own limits changed since you approved them: <span class="mono">${esc(files.slice(0, 3).join(', '))}</span>${more}.`
       : ' LaunchBox’s own limits (what a bead may read, change and merge) need your approval once.';
-    return bar('', 'fail', `<b>No bead can start.</b>${why}`,
-      btn('approve-guards', 'Approve', { cls: 'sm push', data: { v: g.digest }, writes: true }));
+    // No button: a page a bead may have changed is not where its change is approved.
+    return bar('', 'fail', `<b>No bead can start.</b>${why} To read and approve them, restart LaunchBox in its terminal.`, '');
   }
   const p = seen.pause;
   if (p && p.mode !== 'off') {
@@ -225,11 +225,6 @@ const ACTS = {
   async retry() {
     await poll();
     say(offReason() ?? 'LaunchBox answers again.');
-  },
-  async 'approve-guards'(digest, node) {
-    // The digest that was on the screen, so a change after that is refused.
-    await guardedSubmit(node, async () => { seen.guards = await api('POST', '/api/v2/guards/approve', { digest }); }, say);
-    await poll();
   },
 };
 

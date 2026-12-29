@@ -138,20 +138,13 @@ test('merge: no token, a moved ref or a failed leak check each stop it', async (
 
 // ------------------------------------------------------- approving the seal
 
-test('the guards are approved only by the owner, and only as the page showed them', async (t) => {
-  const no = await boot(t, { answer: { ok: false, code: 'approval_denied' } });
-  const { digest } = (await no.call('GET', '/api/v2/guards')).body;
-  assert.equal((await no.call('POST', '/api/v2/guards/approve', { digest }, null)).status, 401);
-  assert.equal((await no.call('POST', '/api/v2/guards/approve', { digest: 'something else' })).status, 409);
-  assert.equal(no.asked.length, 0);
-  assert.notEqual((await no.call('POST', '/api/v2/guards/approve', { digest })).status, 200);
-  assert.equal(no.asked.length, 1);
-  assert.equal(no.asked[0].grace, false);
-  assert.equal(guardStatus().ok, false, 'a denied approval writes no seal');
-
-  const yes = await boot(t);
-  const r = await yes.call('POST', '/api/v2/guards/approve', { digest });
-  assert.deepEqual([r.status, r.body.ok, guardStatus().ok], [200, true, true]);
+test('no page can approve the guards: only a start can (lib/live-check.js)', async (t) => {
+  const w = await boot(t);
+  const { body } = await w.call('GET', '/api/v2/guards');
+  assert.equal(body.ok, false);
+  assert.equal((await w.call('POST', '/api/v2/guards/approve', { digest: body.digest })).status, 404);
+  assert.equal(w.asked.length, 0);
+  assert.equal(guardStatus().ok, false);
 });
 
 // --------------------------------------------------------- starting a bead

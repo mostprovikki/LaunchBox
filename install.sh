@@ -55,6 +55,10 @@ fi
 # (claude-scheduler-3xc.14). Includes Umask 63 (claude-scheduler-3xc.8).
 zsh "$TOOL_DIR/tools/write-plist.sh" "$PLIST" "$LABEL" "$NODE" "$TOOL_DIR" "$DATA"
 
+# The background service has no terminal to ask in, so the owner reads and approves here
+# (lib/live-check.js). A "no" stops the install before anything is started.
+"$NODE" "$TOOL_DIR/start.mjs" approve
+
 # legacy (pre-M6): the old com.claude-scheduler agent reloads at login and fights com.launchbox for the port.
 LEGACY_PLIST="$HOME/Library/LaunchAgents/com.claude-scheduler.plist" # legacy (pre-M6)
 if [ -f "$LEGACY_PLIST" ]; then

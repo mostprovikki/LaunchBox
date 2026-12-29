@@ -403,32 +403,19 @@ test('signed out: the bar and the command that helps', async () => {
 
 const CHANGED = { ok: false, approvedAt: at(1), changed: ['lib/run-profile.js'], digest: 'd1' };
 
-test('changed limits: the words of v2, before a pause, and the digest that was shown', async () => {
+test('changed limits: said before a pause, with where to approve and no button to do it here', async () => {
   await open('', { guards: CHANGED, pause: { mode: 'hold', until: null } });
-  assert.match(words('.banner'), /^No bead can start\. LaunchBox’s own limits changed since you approved them: lib\/run-profile\.js\. If you did not expect that, look at the change first\. ?Approve$/);
-  const button = $('[data-act="approve-guards"]');
-  assert.ok(button.hasAttribute('data-mutating'));
-  button.focus();
-  await poll();
-  assert.equal($('[data-act="approve-guards"]'), button, 'a poll with nothing new leaves it alone');
-  assert.equal(document.activeElement, button);
-  world.reply = () => { world.guards = { ...CHANGED, ok: true, changed: [] }; return { status: 200, body: world.guards }; };
-  await click(button);
-  assert.deepEqual(world.sent, [{ method: 'POST', path: '/api/v2/guards/approve', body: { digest: 'd1' } }]);
-  assert.match(words('.banner'), /^Paused\./, 'the bar it covered is back');
-});
-
-test('changed limits: denied keeps the button, many files are counted, the first time says so', async () => {
-  await open('', { guards: CHANGED, reply: () => ({ status: 403, body: { error: 'denied', code: 'approval_denied' } }) });
-  await click($('[data-act="approve-guards"]'));
-  assert.match(words('#toast'), /^You denied the approval/);
-  assert.deepEqual([$('[data-act="approve-guards"]').textContent, $('[data-act="approve-guards"]').disabled], ['Approve', false]);
+  assert.match(words('.banner'), /^No bead can start\. LaunchBox’s own limits changed since you approved them: lib\/run-profile\.js\. To read and approve them, restart LaunchBox in its terminal\.$/);
+  assert.equal($('.banner button'), null);
   world.guards = { ...CHANGED, changed: ['lib/<b>.js', 'b.js', 'c.js', 'd.js', 'e.js'], digest: 'd2' };
   await poll();
   assert.match(words('.banner'), /lib\/<b>\.js, b\.js, c\.js and 2 more\./, 'names are text, not markup');
   world.guards = { ok: false, approvedAt: null, changed: [], digest: 'd3' };
   await poll();
   assert.match(words('.banner'), /need your approval once\./);
+  world.guards = { ...CHANGED, ok: true, changed: [] };
+  await poll();
+  assert.match(words('.banner'), /^Paused\./, 'the bar it covered is back');
 });
 
 test('one read that fails takes nothing else with it', async () => {

@@ -11,7 +11,7 @@
     "launchbox": "./bin/launchbox.mjs"
   },
   "scripts": {
-    "start": "node server.js",
+    "start": "node start.mjs",
     "test": "node tools/check-tmp-leaks.mjs",
     "install:skills": "node bin/install-skills.mjs",
     "screenshots": "node tools/screenshots/capture.mjs",
