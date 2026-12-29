@@ -666,6 +666,19 @@ test('the tokens of the last 7 days are on the job, and a failure of theirs cost
   assert.equal(items().length, 2);
 });
 
+test('Plan this week opens from the list, and is not in the way of a search', async (t) => {
+  Object.assign(window.HTMLDialogElement.prototype, { showModal() { this.setAttribute('open', ''); }, close() { this.removeAttribute('open'); } });
+  await open(t, [job('j1')], { replies: { 'GET /api/v2/overview': { headroom: null }, 'GET /api/v2/plan-candidates?window=seven_day': { jobs: [] } } });
+  await press(act('week'));
+  assert.equal($('dialog').getAttribute('aria-label'), 'Plan this week');
+  $('dialog').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape' }));
+  assert.equal($('dialog'), null);
+  const box = $('input[type=search]');
+  box.value = 'j1';
+  box.dispatchEvent(new window.Event('input', { bubbles: true }));
+  assert.equal(act('week'), null);
+});
+
 test('each control that writes is marked, so it is off while LaunchBox does not answer', async (t) => {
   await open(t, [job('j1')], { hash: '#jobs/j1' });
   for (const name of ['save', 'run', 'delete', 'toggle']) assert.ok(act(name).hasAttribute('data-mutating'), name);

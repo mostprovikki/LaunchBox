@@ -10,9 +10,11 @@
 // Nothing here sends it but the one button of the card that says what it allows.
 import { api, failureToast } from '../../v2/api.js';
 import { shortBeadId } from '../../v2/pages/projects-logic.js';
-import { $, btn, esc, ic, mid, put, say } from '../ui.js';
+import { openAdd, openBurst } from '../dialogs.js';
+import { $, $$, btn, esc, ic, mid, plural, put, say } from '../ui.js';
 import {
-  activeText, allowed, bdProblem, beadGroups, factsOf, groupsOf, handedOf, lookedText, problemsOf, rowOf, runningOf, startsText, whyNot,
+  activeText, allowed, bdProblem, beadGroups, factsOf, groupsOf, handedOf, lookedText, problemsOf, rowOf, rulesChanged, rulesWrong, runningOf, startsText,
+  voteText, voteVerdict, whyNot,
 } from './projects-logic.js';
 
 const POLL_MS = 8000; // reading the beads starts bd, as in v2
@@ -34,7 +36,7 @@ let ask = null; // {id, held}: the question before a project is removed; held: i
 
 // `read`: an answer came, good or not. `beads` is the last good one.
 const infoOf = (id) => {
-  if (!infos.has(id)) infos.set(id, { read: false, beads: null, at: null, failed: null, editable: true, handed: [], running: [], triage: null });
+  if (!infos.has(id)) infos.set(id, { read: false, beads: null, at: null, failed: null, editable: true, handed: [], running: [], triage: null, votes: null });
   return infos.get(id);
 };
 const projectOf = (id) => seen.list?.find((p) => p.id === id) ?? null;
@@ -42,18 +44,18 @@ const change = (id, patch) => { seen.list = seen.list?.map((p) => (p.id === id ?
 const keyOf = (id, act, v = '') => `${id} ${act} ${v}`;
 
 // ---- markup -------------------------------------------------------------------
-const FRAME = '<div class="split" data-page="projects"><div class="list"><div class="lh"><div class="top"><h1 style="font-size:var(--t-pane)">Projects</h1></div></div><div class="ls"></div></div><div class="pane"></div></div>';
+const FRAME = `<div class="split" data-page="projects"><div class="list"><div class="lh"><div class="top"><h1 style="font-size:var(--t-pane)">Projects</h1>${btn('add', `${ic('plus')}Add`, { cls: 'sm' })}</div></div><div class="ls"></div></div><div class="pane"></div></div>`;
 
-const fold = (key, title) => `<details class="fold panel" id="p-${key}"><summary>${title} <span class="dim" id="p-${key}-now"></span></summary><div id="p-${key}-in"></div></details>`;
+const fold = (key, title, more = '') => `<details class="fold panel" id="p-${key}"><summary>${title} <span class="dim" id="p-${key}-now"></span></summary><div><div id="p-${key}-in"></div>${more}</div></details>`;
 const PROJECT = `<div class="in-pane"><div id="p-head"></div><div id="p-menu"></div><div id="p-ask" style="margin-top:18px"></div><div id="p-say"></div><div id="p-card"></div><div id="p-beads"></div>${
-  fold('triage', 'Second look before a merge')}${fold('config', 'How it runs here')}</div>`;
+  fold('triage', 'Second look before a merge', '<div id="p-rules"></div><div id="p-rules-foot"></div><div id="p-votes"></div>')}${fold('config', 'How it runs here')}</div>`;
 const GRAPH = '<div class="in-pane" style="max-width:none"><div id="p-head"></div><div id="p-graph" style="margin-top:18px"></div></div>';
 
 const bars = '<div class="sk" style="margin-top:14px;width:70%"></div><div class="sk" style="margin-top:14px;width:45%"></div>'.repeat(3);
 const none = (title, more, button = '') => `<div class="none"><b>${title}</b>${more}${button}</div>`;
 const again = btn('reload', 'Try again');
 const noProject = none('No project yet', '<span> A project is a folder with a git repo and beads in it.</span>',
-  '<a class="btn" href="/#projects">Add one in the present version</a>');
+  btn('add', 'Add a project', { cls: 'pri' }));
 
 /** A button that writes. While it waits it has no data-mutating: the sweep in main.js would switch it on. */
 function writer(id, act, text, { v = id, cls = '', touch = false } = {}) {
@@ -78,9 +80,9 @@ function listHtml(now) {
 
 const backHtml = (href, text) => `<a class="btn quiet sm" data-act="back" href="${esc(href)}" style="margin:0 0 12px -11px">${ic('back')}${text}</a>`;
 
-function headHtml(p, narrow, open) {
+function headHtml(p, narrow, open, given = 0) {
   const back = pick.graph ? backHtml(addressOf(p.id), 'Its beads') : narrow ? backHtml('#projects', 'All projects') : '';
-  const more = pick.graph ? '' : `<div class="acts"><button type="button" class="btn" data-act="menu" aria-haspopup="dialog" aria-expanded="${open}" aria-label="More for ${esc(p.name)}">${ic('more')}</button></div>`;
+  const more = pick.graph ? '' : `<div class="acts">${allowed(p).give && given ? btn('burst', 'Plan a burst') : ''}<button type="button" class="btn" data-act="menu" aria-haspopup="dialog" aria-expanded="${open}" aria-label="More for ${esc(p.name)}">${ic('more')}</button></div>`;
   return `${back}<div class="ph"><div><h2 tabindex="-1">${esc(p.name)}</h2><p class="mono">${esc(p.path)}</p></div>${more}</div>`;
 }
 
@@ -163,7 +165,31 @@ function triageHtml(p, t) {
   const modes = [['off', 'Off'], ['shadow', 'Vote only']].map(([mode, label]) => `<button type="button" data-act="triage" data-v="${mode}" aria-pressed="${t.mode === mode}"${waits ? ' disabled' : ' data-mutating'}>${label}</button>`);
   const small = waits ? 'Waiting for Touch ID…' : t.mode === 'off' ? '' : `${Number(t.shadowResults)} of ${Number(t.shadowNeeded)} votes so far`;
   return `<p class="dim">Claude reads each finished branch and says if you need to look closer. It never merges.</p><div class="acts" style="margin-top:12px"><div class="seg" role="group" aria-label="Second look">${
-    modes.join('')}</div>${small && `<span class="dim small">${small}</span>`}</div><p class="dim small" style="margin-top:12px">What it always reviews and its limits: <a href="/#project?id=${esc(enc(p.id))}">set them in the present version</a></p>`;
+    modes.join('')}</div>${small && `<span class="dim small">${small}</span>`}</div>`;
+}
+
+const MODELS = [['', 'The usual one'], ['opus', 'Opus'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku']];
+
+/** What always goes to the reader. The id is in it, so what was typed for one project never stays for the next. */
+function rulesHtml(p, t) {
+  const limit = (key, label) => `<label class="f"><span>${label}</span><input class="in mono" type="number" min="1" data-rule="${key}" value="${esc(t[key] ?? '')}" placeholder="${esc(t.defaults?.[key] ?? '')}"></label>`;
+  return `<div class="form" role="group" aria-label="What always goes to you" data-project="${esc(p.id)}"><label class="f"><span>Always goes to you</span><textarea class="ta mono" rows="3" data-rule="alwaysReview" placeholder="db" spellcheck="false">
+${esc((t.alwaysReview ?? []).join('\n'))}</textarea><small>One pattern on each line. A name without a slash is that file or folder anywhere (db, approval.js). A path starts at the top of the repo (lib/auth). * stays inside one folder, ** goes through folders. All that is under a match counts too. Capital letters make no difference.</small></label><div id="p-matches"></div><div class="g2">${
+    limit('maxFiles', 'More files than')}${limit('maxLines', 'More lines than')}<label class="f"><span>Claude model</span><select class="sel" data-rule="model">${
+    MODELS.map(([v, label]) => `<option value="${v}"${v === (t.model ?? '') ? ' selected' : ''}>${label}</option>`).join('')}</select></label></div></div>`;
+}
+
+/** What the last save matched: a pattern that matches nothing is most often a typing mistake. */
+const matchesHtml = (list) => (!list?.length ? '' : `<ul class="small">${list.map((m) => `<li${m.count ? ' class="dim"' : ' class="err"'}><span class="mono">${esc(m.pattern)}</span> matches ${m.count ? plural(Number(m.count), 'file') : 'no file'}</li>`).join('')}</ul>`);
+
+function votesHtml(votes) {
+  const read = (text) => `<div class="acts" style="margin-top:14px">${btn('votes', text, { cls: 'quiet sm' })}</div>`;
+  if (!votes) return read('Show the last votes');
+  if (votes.wait) return '<p class="dim small" style="margin-top:14px">Reading the votes…</p>';
+  if (!votes.rows) return `<p class="dim small" style="margin-top:14px">The votes could not be read. ${esc(votes.why)}</p>${read('Try again')}`;
+  if (!votes.rows.length) return `<p class="dim small" style="margin-top:14px">No vote yet.</p>${read('Read them again')}`;
+  return `<div class="gh"><h3>The last votes</h3><span class="mono dim">${votes.rows.length}</span></div><div class="panel beads">${votes.rows.map((v) => (
+    `<div class="bead" data-vote="${esc(v.branch)}"><span class="mono cut">${esc(v.beadId ? shortBeadId(v.beadId) : '–')}</span><span style="min-width:0;overflow-wrap:anywhere">${esc(v.title ?? v.branch)}<small>${voteText(v)}</small></span><span class="dim small">${voteVerdict(v)}</span></div>`)).join('')}</div>${read('Read them again')}`;
 }
 
 // ---- the page -----------------------------------------------------------------
@@ -196,6 +222,7 @@ export default function projects({ id, query }, host) {
   let gone = false;
   let failed = null; // {why}: the last read of the list failed
   let open = false; // the menu
+  let rules = { typed: false, was: null, matches: null, wrong: null }; // the form of the second look
 
   // ---- drawing ----
   /** The slots of the pane, written once for each kind. */
@@ -211,7 +238,7 @@ export default function projects({ id, query }, host) {
     const slot = (key, html) => put($(`#p-${key}`, pane), html);
     const groups = beadGroups({ project: p, beads: info.beads ?? [], handed: info.handed, running: info.running, editable: info.editable });
     const given = info.beads && (groups.find((g) => g.key === 'given')?.rows.length ?? 0);
-    slot('head', headHtml(p, narrow, open));
+    slot('head', headHtml(p, narrow, open, given));
     if (slot('menu', open ? menuHtml(p) : '') && open) {
       const at = $('[data-act="menu"]', pane).getBoundingClientRect();
       Object.assign($('.menu', pane).style, { top: `${at.bottom + 6}px`, right: `${Math.max(8, window.innerWidth - at.right)}px` });
@@ -222,6 +249,17 @@ export default function projects({ id, query }, host) {
     slot('beads', beadsHtml(p, info, groups));
     slot('triage-now', !info.triage ? '' : info.triage.mode === 'off' ? 'off' : 'Claude votes, you decide');
     slot('triage-in', info.read ? triageHtml(p, info.triage) : '');
+    // A poll never takes away what is being typed.
+    if (!rules.typed) {
+      rules.was = info.triage;
+      slot('rules', info.triage ? rulesHtml(p, info.triage) : '');
+    }
+    slot('matches', matchesHtml(rules.matches));
+    const saves = busy.has(keyOf(p.id, 'rules', p.id));
+    for (const n of $$('[data-rule]', pane)) n.disabled = saves;
+    slot('rules-foot', !rules.typed ? '' : `${rules.wrong ? `<p class="err" role="alert">${esc(rules.wrong)}</p>` : ''}<div class="acts" style="margin-top:14px">${
+      writer(p.id, 'rules', 'Save the rules', { cls: 'pri sm', touch: true })}${saves ? '' : btn('rules-undo', 'Undo', { cls: 'quiet sm' })}</div>`);
+    slot('votes', info.triage ? votesHtml(info.votes) : '');
     slot('config-now', 'from .scheduler.json');
     slot('config-in', factsHtml(factsOf(p, now), 'border:0;margin:0;padding:0'));
   }
@@ -384,7 +422,46 @@ export default function projects({ id, query }, host) {
     if (!gone && !err) location.hash = '#projects';
   }
 
+  async function saveRules() {
+    const typed = Object.fromEntries($$('[data-rule]', pane).map((n) => [n.dataset.rule, n.value]));
+    const [field, wrong] = rulesWrong(typed) ?? [];
+    rules.wrong = wrong ?? null;
+    if (wrong) { draw(); $(`[data-rule="${field}"]`, pane)?.focus(); return; }
+    const body = rulesChanged(rules.was, typed);
+    if (!Object.keys(body).length) { undoRules(); say('Nothing changed.'); return; }
+    await write('rules', id, 'changed', () => api('PUT', `${v2(id)}/triage/settings`, body), ({ alwaysReviewMatches, ...triage }) => {
+      infoOf(id).triage = triage;
+      rules = { typed: false, was: triage, matches: alwaysReviewMatches ?? null, wrong: null };
+      return 'The rules are saved.';
+    }, [['triage']]);
+  }
+
+  function undoRules() {
+    Object.assign(rules, { typed: false, wrong: null });
+    put($('#p-rules', pane), ''); // the same markup is not drawn twice, and what was typed is not in it
+    draw();
+    refocus(['triage']);
+  }
+
+  /** Asked for, not polled: LaunchBox asks git about each of them. */
+  async function readVotes() {
+    const info = infoOf(id);
+    const key = keyOf(id, 'votes');
+    if (busy.has(key)) return;
+    busy.set(key, true); // so the focus waits for the button too
+    info.votes = { wait: true };
+    draw();
+    try { info.votes = { rows: (await api('GET', `${v2(id)}/triage/history?limit=20`)).rows }; } catch (err) { info.votes = { why: failureToast(err) ?? '' }; }
+    busy.delete(key);
+    draw();
+    refocus(['votes']);
+  }
+
   const DO = {
+    burst: (p) => openBurst({ projectId: p.id }),
+    rules: saveRules,
+    'rules-undo': undoRules,
+    votes: readVotes,
     activate: (p) => setState(p, 'active'),
     pause: (p) => setState(p, 'paused'),
     hold: (p) => write('hold', id, 'changed', () => api('POST', `${v2(id)}/hold`, {}), (r) => { change(id, { heldAt: r.heldAt }); return `${p.name} is on hold.`; }, [['menu']]),
@@ -425,8 +502,17 @@ export default function projects({ id, query }, host) {
     }
     if (open && (act || !ev.target.closest?.('.menu'))) closeMenu(!!node?.closest('.menu'));
     if (act === 'project') location.hash = addressOf(v);
+    else if (act === 'add') openAdd();
     else if (act === 'reload') load();
     else if (DO[act] && projectOf(id)) DO[act](projectOf(id), v);
+  }
+
+  function onInput(ev) {
+    const key = ev.target.dataset?.rule;
+    if (!key || !pane.contains(ev.target)) return;
+    Object.assign(rules, { typed: true, wrong: null });
+    if (key === 'alwaysReview') rules.matches = null; // they were counted for the patterns before
+    draw();
   }
 
   function onKey(ev) {
@@ -438,6 +524,7 @@ export default function projects({ id, query }, host) {
   // On the document: a click anywhere else closes the menu.
   document.addEventListener('click', onClick);
   document.addEventListener('keydown', onKey);
+  document.addEventListener('input', onInput);
   small?.addEventListener('change', draw);
 
   draw();
@@ -456,6 +543,7 @@ export default function projects({ id, query }, host) {
     small?.removeEventListener('change', draw);
     document.removeEventListener('click', onClick);
     document.removeEventListener('keydown', onKey);
+    document.removeEventListener('input', onInput);
     // Runs keeps a list and a pane that it finds, and these are not its own.
     if (!/^#(projects?|graph)(?![^/?&])/.test(location.hash)) host.innerHTML = '';
   };

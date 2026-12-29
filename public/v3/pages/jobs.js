@@ -5,6 +5,7 @@
 // Like Runs, each part has its own slot, so a poll draws only what changed. The form is
 // job-form.js, and a poll never draws it while something is typed in it.
 import { api, failureToast } from '../../v2/api.js';
+import { openWeek } from '../dialogs.js';
 import { formToBody } from '../../v2/pages/job-form-logic.js';
 import { filterJobs, fmtTokens, scheduleDescribe } from '../../v2/pages/jobs-logic.js';
 import { $, btn, esc, ic, mid, plural, put, say } from '../ui.js';
@@ -103,7 +104,8 @@ function rowsHtml() {
   const made = found.filter(isMade);
   const open = pick.made || !!pick.q.trim() || made.some((j) => j.id === pick.id);
   return own.map(rowHtml).join('') + (!made.length ? ''
-    : `<div style="padding:12px 0 4px"><button type="button" class="btn quiet sm" data-act="made" aria-expanded="${open}">Made by LaunchBox, ${made.length}</button></div>${open ? made.map(rowHtml).join('') : ''}`);
+    : `<div style="padding:12px 0 4px"><button type="button" class="btn quiet sm" data-act="made" aria-expanded="${open}">Made by LaunchBox, ${made.length}</button></div>${open ? made.map(rowHtml).join('') : ''}`)
+    + (pick.q.trim() ? '' : `<div style="padding:12px 10px">${btn('week', 'Plan this week', { cls: 'sm quiet' })}</div>`);
 }
 
 function writer(act, job, text, cls = '') {
@@ -458,6 +460,7 @@ export default function jobs({ id, query }, host) {
     if (act === 'job') location.hash = `#jobs/${enc(v)}`;
     else if (act === 'copy') location.hash = `#jobs/new?copy=${enc(v)}`;
     else if (act === 'made') { pick.made = node.getAttribute('aria-expanded') !== 'true'; draw(); }
+    else if (act === 'week') openWeek();
     else if (act === 'reload') load();
     else if (act === 'run' || act === 'force') run(v, act === 'force');
     else if (act === 'no-force') { paused = null; draw(); refocus('run'); }

@@ -488,6 +488,126 @@ test('merge triage and the config line are folded, and a poll leaves them as the
   assert.equal($('#p-triage').open, true);
 });
 
+// What v2 could do and v3 could not (claude-scheduler-6ei.17, tests/v3-parity.test.js).
+const RULES = { ...TRIAGE, alwaysReview: ['db', 'lib/auth'], maxFiles: null, maxLines: 120, model: null, defaults: { maxFiles: 15, maxLines: 300 } };
+const PUT_RULES = 'PUT /api/v2/projects/tidepool/triage/settings';
+const VOTES = 'GET /api/v2/projects/tidepool/triage/history?limit=20';
+const rule = (key) => $(`[data-rule="${key}"]`);
+const type = async (node, value) => { node.focus(); node.value = value; node.dispatchEvent(new window.Event('input', { bubbles: true })); await settle(); };
+
+test('the rules of the second look: only what changed is sent, and the save says what each pattern matches', async (t) => {
+  const answer = later();
+  const { world, wrote, poll } = await open(t, [project('tidepool')], { replies: { [PUT_RULES]: answer.reply } });
+  world.triage = { ...RULES };
+  await poll();
+  assert.equal(rule('alwaysReview').value, 'db\nlib/auth');
+  assert.deepEqual([rule('maxFiles').value, rule('maxFiles').placeholder, rule('maxLines').value, rule('model').value], ['', '15', '120', '']);
+  assert.equal(act('rules'), null, 'nothing to save yet');
+  await type(rule('alwaysReview'), 'db\n\n  lib/atuh \n');
+  await type(rule('maxFiles'), '9');
+  await type(rule('maxLines'), '');
+  await press(act('rules'));
+  assert.deepEqual(wrote()[0].body, { alwaysReview: ['db', 'lib/atuh'], maxFiles: 9, maxLines: null });
+  assert.match(words('#p-rules-foot'), /^Waiting for Touch ID…$/);
+  assert.equal(rule('alwaysReview').disabled, true, 'what is typed now would be lost');
+  world.triage = { ...RULES, alwaysReview: ['db', 'lib/atuh'], maxFiles: 9, maxLines: null };
+  answer.go({ ...world.triage, alwaysReviewMatches: [{ pattern: 'db', count: 1 }, { pattern: 'lib/atuh', count: 0 }] });
+  await settle();
+  assert.equal(words('#toast'), 'The rules are saved.');
+  assert.deepEqual($$('#p-matches li').map(text), ['db matches 1 file', 'lib/atuh matches no file']);
+  assert.deepEqual([rule('alwaysReview').disabled, act('rules')], [false, null]);
+  await poll();
+  assert.equal($$('#p-matches li').length, 2, 'a poll leaves them');
+  await type(rule('alwaysReview'), 'db');
+  assert.equal(words('#p-matches'), '', 'they were counted for other patterns');
+});
+
+test('what is typed in the rules stays through a poll and a refusal, and never moves to another project', async (t) => {
+  const { world, wrote, poll, go } = await open(t, [project('tidepool'), project('kite')], { replies: { [PUT_RULES]: fail(403, { code: 'approval_denied', error: 'no' }) } });
+  world.triage = { ...RULES };
+  await poll();
+  await type(rule('maxFiles'), '201');
+  await press(act('rules'));
+  assert.deepEqual(wrote(), [], 'the server takes 1 to 200');
+  assert.match(words('#p-rules-foot'), /^Files: type a whole number from 1 to 200, or leave it empty\./);
+  assert.equal(document.activeElement, rule('maxFiles'));
+  await type(rule('maxFiles'), '7');
+  assert.doesNotMatch(words('#p-rules-foot'), /whole number/);
+  world.triage = { ...RULES, shadowResults: 5, maxFiles: 3 };
+  await poll();
+  assert.equal(rule('maxFiles').value, '7');
+  await press(act('rules'));
+  assert.equal(words('#toast'), 'Touch ID was cancelled. Nothing was changed.');
+  assert.equal(rule('maxFiles').value, '7');
+  assert.ok(act('rules'), 'it can be sent again');
+  await press(act('rules-undo'));
+  assert.deepEqual([rule('maxFiles').value, act('rules')], ['3', null]);
+  await type(rule('maxFiles'), '8');
+  await go('#projects/kite');
+  assert.equal(words('.pane h2'), 'kite');
+  assert.equal(rule('maxFiles').value, '3');
+});
+
+test('rules that are the same are not sent', async (t) => {
+  const { world, wrote, poll } = await open(t, [project('tidepool')]);
+  world.triage = { ...RULES, model: 'default' };
+  await poll();
+  await type(rule('alwaysReview'), ' db\nlib/auth\n');
+  await press(act('rules'));
+  assert.deepEqual(wrote(), []);
+  assert.equal(words('#toast'), 'Nothing changed.');
+  await type(rule('model'), 'haiku');
+  world.replies[PUT_RULES] = { ...RULES, model: 'haiku', alwaysReviewMatches: null };
+  await press(act('rules'));
+  assert.deepEqual(wrote()[0].body, { model: 'haiku' });
+  assert.equal(words('#p-matches'), '', 'the files could not be counted, and that is no zero');
+});
+
+test('the last votes are read when asked for, and say what you did and if it agreed', async (t) => {
+  const row = (vote, ownerAction, o = {}) => ({ vote, ownerAction, branch: `scheduler/${vote}-${ownerAction}`, beadId: 'tidepool-9', title: 'Undo <b>works</b>', ...o });
+  const { count, poll, world } = await open(t, [project('tidepool')], { replies: { [VOTES]: fail(500, { error: 'git is not there' }) } });
+  await poll();
+  assert.equal(count(VOTES), 0, 'a poll does not ask git about each branch');
+  await press(act('votes'));
+  assert.match(words('#p-votes'), /The votes could not be read\. git is not there ?Try again/);
+  world.replies[VOTES] = { rows: [row('auto', 'merged'), row('quick', 'discarded'), row('full', 'waiting'), row(null, 'auto-merged', { beadId: null, title: null })] };
+  await press(act('votes'));
+  assert.deepEqual($$('[data-vote]').map((n) => text(n)), [
+    '9Undo <b>works</b>Claude would merge it. You merged it.You agreed',
+    '9Undo <b>works</b>Claude would ask for your OK. You discarded it.You did not agree',
+    '9Undo <b>works</b>Claude would send it to you to review. It waits for you.',
+    '–scheduler/null-auto-mergedNo vote. LaunchBox merged it.',
+  ]);
+  assert.equal(document.activeElement, act('votes'));
+  world.replies[VOTES] = { rows: [] };
+  await press(act('votes'));
+  assert.match(words('#p-votes'), /^No vote yet\./);
+});
+
+test('Add and Plan a burst open their dialogs from the page', async (t) => {
+  Object.assign(window.HTMLDialogElement.prototype, { showModal() { this.setAttribute('open', ''); }, close() { this.removeAttribute('open'); } });
+  const dialog = () => $('dialog')?.getAttribute('aria-label') ?? null;
+  const shut = async () => { $('dialog').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape' })); await settle(); assert.equal(dialog(), null); };
+  const { go, world } = await open(t, [project('tidepool'), project('held', { heldAt: at(7) })], { replies: { 'GET /api/v2/overview': { headroom: null }, 'GET /api/bursts': { active: null }, 'GET /api/pause': { mode: 'off' }, 'POST /api/bursts/plan': { ok: false, reason: 'x' } } });
+  await press(act('add'));
+  assert.equal(dialog(), 'Add a project');
+  await shut();
+  await press(act('burst'));
+  assert.equal(dialog(), 'Plan a burst');
+  assert.deepEqual($$('dialog [data-act="pick"]').filter((n) => n.checked).map((n) => n.dataset.v), ['tidepool'], 'this project, not all');
+  await shut();
+  await go('#projects/held');
+  assert.equal(act('burst'), null, 'nothing starts in a project on hold');
+  world.beads = [b('td-22', 'Sort species')];
+  await go('#projects/tidepool');
+  await settle();
+  assert.equal(act('burst'), null, 'no bead is given');
+  world.projects = [];
+  await go('#projects');
+  await settle();
+  assert.equal(text($('.pane [data-act="add"]')), 'Add a project');
+});
+
 // ------------------------------------------------------------ what is wrong
 
 const ENOENT = 'bd could not be run (ENOENT): bd';
@@ -567,7 +687,7 @@ test('every control that writes is marked, and only those', async (t) => {
   await menu();
   const marked = (yes) => [...new Set($$('#page [data-act]').filter((n) => n.hasAttribute('data-mutating') === yes).map((n) => n.dataset.act))].sort();
   assert.deepEqual(marked(true), ['lift', 'look', 'pause', 'phone', 'remove', 'take-back', 'triage']);
-  assert.deepEqual(marked(false), ['graph', 'menu', 'project']);
+  assert.deepEqual(marked(false), ['add', 'graph', 'menu', 'project', 'votes']);
 });
 
 test('only the button of the card can activate', () => {

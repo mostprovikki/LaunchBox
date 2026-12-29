@@ -2,6 +2,7 @@
 // is one of GET /api/projects, a bead one of GET /api/v2/projects/:id/ready-all. The words
 // are the mock's (docs/design/v3/mock.js, projects), but where the server does otherwise.
 import { failureToast } from '../../v2/api.js';
+import { agreement } from '../../v2/pages/triage-logic.js';
 import { mid, plural } from '../ui.js';
 
 // `error` is written by the poller on a project the owner activated, so it is one of these.
@@ -195,6 +196,40 @@ export function lookedText(r) {
   const why = n ? r.reasons?.[0] ?? r.skipped?.[0]?.reason : null;
   return `${given}.${why ? ` None started: ${sentences([why])}` : ''}`;
 }
+
+// ---- the second look ----
+const LIMITS = { maxFiles: ['Files', 200], maxLines: ['Lines', 10_000] }; // the server's own limits
+const patterns = (text) => text.split('\n').map((l) => l.trim()).filter(Boolean);
+const modelOf = (model) => (!model || model === 'default' ? null : model);
+
+/** What is wrong with the typed rules: [field, text], or null. */
+export function rulesWrong(typed) {
+  for (const [key, [name, max]] of Object.entries(LIMITS)) {
+    const n = Number(typed[key].trim() || 1);
+    if (!Number.isInteger(n) || n < 1 || n > max) return [key, `${name}: type a whole number from 1 to ${max}, or leave it empty.`];
+  }
+  return null;
+}
+
+/** Only what differs from `was`. null puts a limit or the model back to the usual one. */
+export function rulesChanged(was, typed) {
+  const out = {};
+  const always = patterns(typed.alwaysReview);
+  if (JSON.stringify(always) !== JSON.stringify(was.alwaysReview ?? [])) out.alwaysReview = always;
+  for (const key of Object.keys(LIMITS)) {
+    const next = typed[key].trim() === '' ? null : Number(typed[key]);
+    if (next !== (was[key] ?? null)) out[key] = next;
+  }
+  if (modelOf(typed.model) !== modelOf(was.model)) out.model = modelOf(typed.model);
+  return out;
+}
+
+const VOTE = { auto: 'Claude would merge it', quick: 'Claude would ask for your OK', full: 'Claude would send it to you to review' };
+const DID = { merged: 'You merged it', 'auto-merged': 'LaunchBox merged it', discarded: 'You discarded it', waiting: 'It waits for you' };
+
+/** One row of GET .../triage/history, in words. */
+export const voteText = (v) => `${VOTE[v.vote] ?? 'No vote'}. ${DID[v.ownerAction] ?? 'What you did is not known'}.`;
+export const voteVerdict = (v) => ({ agrees: 'You agreed', differs: 'You did not agree' }[agreement(v.vote, v.ownerAction)] ?? '');
 
 const REFUSED = {
   epic: 'An epic cannot be given. Give its beads instead.',
