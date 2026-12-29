@@ -34,6 +34,9 @@ A run held by file rules alone can still ask another program to act for it. So t
 from "deny everything" and leaves closed: Launch Services (`open`), AppleEvents, launchd jobs, the
 keychain, and every unix socket (herdr, ssh-agent, Docker). Files: a rename of a parent folder, a
 hard link, another letter case, and `/.vol` or `/System/Volumes/Data` spellings of a closed path.
+Terminals: each one on the Mac is a file in `/dev`, so all are closed but the one a run opens for
+itself. The environment: a run gets a short neutral list and its own agent's variables (`agent.env`),
+so no agent gets another one's key.
 
 ## Proof
 
@@ -47,6 +50,13 @@ fails the probe. It also checks that ordinary work still runs: a commit, a loopb
 - Rules about commands. Claude's settings also refuse `bd close` and `bd create`; a folder lock
   cannot, because a bead must write the bead database. A second agent (`a4v.3`) needs an answer first.
 - A program that needs a sandbox of its own (a browser) does not start inside the lock.
-- What an agent may read, it can send to its own model host. That is so for Claude too.
+- The environment of the owner's other programs. macOS gives it to any process of the same user, and
+  no profile rule stops it (tried: a deny by name, and a list without the name). So a key held in the
+  environment of a shell or a server can be read. The probe shows this line as `gap`.
+- What an agent may read, it can send to its own model host. That is so for Claude too, but a second
+  agent means a second company. All of the home folder is readable except the closed list. The owner
+  decides on a shorter list before `a4v.3`.
+- The proxy knows a host by the name asked for, not by the certificate; and a bead run, which has all
+  of loopback, could use another agent's proxy.
 - `sandbox-exec` is marked deprecated by Apple. Claude Code uses it too. When it is missing, a locked
   run does not start.

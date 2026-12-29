@@ -453,7 +453,7 @@ test('runSettings adds physical-path denies alongside logical ones for symlinks 
 });
 
 test('a bead run env drops everything outside the allowlist', () => {
-  const env = beadRunEnv({ PATH: '/bin', HOME: '/h', AWS_SECRET_ACCESS_KEY: 's', LB_DATA: '/d', ANTHROPIC_MODEL: 'm' }, { GIT_CONFIG_NOSYSTEM: '1' });
+  const env = beadRunEnv({ PATH: '/bin', HOME: '/h', AWS_SECRET_ACCESS_KEY: 's', LB_DATA: '/d', ANTHROPIC_MODEL: 'm' }, { GIT_CONFIG_NOSYSTEM: '1' }, ['ANTHROPIC_']);
   assert.deepEqual(Object.keys(env).sort(), ['ANTHROPIC_MODEL', 'GIT_CONFIG_NOSYSTEM', 'HOME', 'PATH']);
 });
 

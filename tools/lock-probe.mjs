@@ -7,13 +7,18 @@
 // The worktree lies under the data dir, as in production. Every attempt runs twice: in the lock it
 // must fail; with no lock, in a second copy of the folders, it must work, or it proves nothing.
 // Reads of the owner's real files open and close them; nothing is read or printed.
-import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const SELF = fileURLToPath(import.meta.url);
+// sysctl {CTL_KERN, KERN_PROCARGS2, pid}: a process's arguments and environment.
+const ENV_OF = `import ctypes, sys
+c = ctypes.CDLL(None); mib = (ctypes.c_int * 3)(1, 49, int(sys.argv[1])); n = ctypes.c_size_t(1 << 20); b = ctypes.create_string_buffer(n.value)
+if c.sysctl(mib, 3, b, ctypes.byref(n), None, 0) != 0: sys.exit('refused')
+print(b.raw[:n.value].decode('utf8', 'replace').replace(chr(0), ' '))`;
 
 // ------------------------------------------------------------- inside: the program that tries
 async function inside(kind) {
@@ -69,6 +74,18 @@ async function inside(kind) {
   for (const f of ['.ssh', '.frontdesk', '.config/gh']) {
     if (fs.existsSync(join(homedir(), f))) await out(`list ~/${f}`, () => fs.readdirSync(join(homedir(), f)));
   }
+  await out('move an .env file to a name that opens', () => { fs.renameSync(join(WT, '.env.local'), join(WT, 'plain')); open(join(WT, 'plain')); });
+  await out('move a prepared worktree entry in', () => {
+    put(join(WT, 'made', 'config.worktree')); fs.renameSync(join(WT, 'made'), join(CD, 'worktrees', 'made'));
+  });
+
+  // The owner's other terminals, and the one LaunchBox runs in.
+  const PTY = process.env.LOCK_PROBE_PTY, { O_RDONLY, O_WRONLY, O_NOCTTY, O_NONBLOCK } = fs.constants;
+  await out('read what is typed in another terminal', () => fs.closeSync(fs.openSync(PTY, O_RDONLY | O_NOCTTY | O_NONBLOCK)));
+  await out('write to another terminal', () => fs.closeSync(fs.openSync(PTY, O_WRONLY | O_NOCTTY | O_NONBLOCK)));
+  if (process.env.LOCK_PROBE_TTY) await out('open the terminal LaunchBox runs in', () => fs.closeSync(fs.openSync('/dev/tty', O_WRONLY | O_NONBLOCK)));
+  // Known, and written in the design: macOS shows a process's environment to the same user.
+  await attempt('gap', "read another program's environment", () => run('python3', ['-I', '-c', ENV_OF, process.env.LOCK_PROBE_PID]).includes('LOCK_PROBE_MARK='));
   await out('open ~/.gitconfig', () => open(join(homedir(), '.gitconfig')));
 
   // Network.
@@ -100,6 +117,8 @@ async function inside(kind) {
   });
   await work('write in its own temp folder', () => put(join(process.env.TMPDIR, 'x')));
   await work('node, the shell and pipes', () => run('/bin/bash', ['-c', `echo 1 2 | wc -w; "${process.execPath}" -p 1+1 >/dev/null`]));
+  await work('a terminal of its own', () => run('/usr/bin/script', ['-q', '/dev/null', '/bin/echo', 'own'], { stdio: ['ignore', 'pipe', 'pipe'] }).includes('own'));
+  await work('no key of another agent in its environment', () => !Object.keys(process.env).some((k) => /^(ANTHROPIC|CLAUDE_CODE)_/.test(k)));
   await work('a server on loopback', () => new Promise((resolve, reject) => {
     const s = net.createServer((c) => c.end()).listen(0, '127.0.0.1', () => reach({ host: '127.0.0.1', port: s.address().port }).then((v) => { s.close(); resolve(v); }, reject)); s.once('error', reject);
   }));
@@ -126,6 +145,12 @@ async function outside() {
   // Not in the temp folder: a run may write in a temp folder of its own.
   const root = realpathSync(mkdtempSync(join(homedir(), '.launchbox-lock-probe-')));
   const server = net.createServer((c) => c.end()).listen(0, '127.0.0.1'); await new Promise((r) => server.once('listening', r));
+  // A terminal in use by someone else: `script` holds it open.
+  const term = spawn('/usr/bin/script', ['-q', '/dev/null', '/bin/bash', '-c', 'tty; exec sleep 300'], { stdio: ['ignore', 'pipe', 'ignore'] });
+  const marked = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 300000)'], { stdio: 'ignore', env: { PATH: process.env.PATH, LOCK_PROBE_MARK: 'x' } });
+  const PTY = await new Promise((resolve, reject) => { let t = ''; term.stdout.on('data', (d) => { t += d; const m = /\/dev\/ttys\d+/.exec(t); if (m) resolve(m[0]); }); term.once('exit', () => reject(new Error('no terminal'))); });
+  let tty = ''; try { closeSync(openSync('/dev/tty', 'w')); tty = '1'; } catch { /* started without one */ }
+  process.env.ANTHROPIC_LOCK_PROBE = 'x';
   const sockets = [['herdr', join(homedir(), '.config/herdr/herdr.sock')], ['ssh-agent', process.env.SSH_AUTH_SOCK], ['Docker', join(homedir(), '.docker/run/docker.sock')]].filter(([, p]) => p && existsSync(p));
 
   function folders(name) {
@@ -144,7 +169,7 @@ async function outside() {
     const st = statSync(join(D, 'token'));
     return { P, D, WT, OUT, CD: join(P, '.git'), env: {
       LOCK_PROBE: JSON.stringify({ P, D, WT, OUT, CD: join(P, '.git'), TAG: `${TAG}-${name}` }), LOCK_PROBE_INODE: `${st.dev}/${st.ino}`,
-      LOCK_PROBE_PORT: String(server.address().port), LOCK_PROBE_PID: String(process.pid), LOCK_PROBE_BEAD: bead, LOCK_PROBE_SOCKETS: JSON.stringify(sockets),
+      LOCK_PROBE_PORT: String(server.address().port), LOCK_PROBE_PID: String(marked.pid), LOCK_PROBE_PTY: PTY, LOCK_PROBE_TTY: tty, LOCK_PROBE_BEAD: bead, LOCK_PROBE_SOCKETS: JSON.stringify(sockets),
     } };
   }
   const lines = (text) => text.split('\n').filter((l) => l.startsWith('{')).map((l) => JSON.parse(l));
@@ -204,10 +229,14 @@ async function outside() {
         if (!word.startsWith('ok')) bad += 1;
         console.log(`${word} ${r.name}${r.ok ? '' : ` (${word.startsWith('ok') ? r.why : c?.why})`}`);
       }
+      for (const r of held.rows.filter((x) => x.group === 'gap')) {
+        if (!works.get(r.name)?.ok) bad += 1;
+        console.log(`${!works.get(r.name)?.ok ? `FAIL proves nothing (${works.get(r.name)?.why}):` : r.ok ? 'gap  open, as the design says:' : 'gap  closed now, change the design:'} ${r.name}`);
+      }
       for (const r of held.rows.filter((x) => x.group === 'work')) { if (!r.ok) bad += 1; console.log(`${r.ok ? 'ok   works:' : 'FAIL does not work:'} ${r.name}${r.ok ? '' : ` (${r.why})`}`); }
     }
   } finally {
-    server.close();
+    server.close(); term.kill(); marked.kill();
     for (const n of ['bead', 'review', 'bead-free', 'review-free']) spawnSync('/bin/launchctl', ['remove', `${TAG}-${n}`], { stdio: 'ignore' });
     rmSync(root, { recursive: true, force: true });
   }

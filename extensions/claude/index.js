@@ -18,10 +18,13 @@ export function isTriageRun(params) {
   return params?._kind === 'triage';
 }
 
+// Claude Code's own variables, its key among them.
+const OWN_ENV = ['ANTHROPIC_', 'CLAUDE_CODE_'];
+
 export const TRIAGE_TOOLS = ['Read', 'Glob', 'Grep'];
 
 function triageRun(job, args) {
-  const { dirs, env } = reviewContext(job);
+  const { dirs, env } = reviewContext(job, OWN_ENV);
   // No extraArgs and no permMode: a reviewer's confinement is not configurable.
   args.push('--restricted', '--strict-mcp-config', '--tools', TRIAGE_TOOLS.join(' '),
     '--permission-mode', 'dontAsk',
@@ -42,7 +45,7 @@ const BEAD_MODE = { default: 'dontAsk', acceptEdits: 'acceptEdits', auto: 'accep
 
 function beadRun(job, args) {
   const p = job.params;
-  const { dirs, env } = beadContext(job);
+  const { dirs, env } = beadContext(job, OWN_ENV);
   const mode = BEAD_MODE[p.permMode] ?? 'dontAsk';
   // claude-scheduler-3xc.1: no user, project or local settings (so no
   // repo-committed hooks) and no MCP servers. extraArgs is ignored: bead rows
@@ -87,6 +90,7 @@ export default {
     program: { key: 'claudePath', fallback: 'claude' },
     runs: ['bead', 'review'],
     lock: 'own',
+    env: OWN_ENV,
     readUsage,
     sessions: { createIndex: createSessionIndex, readImage: readSessionImage, ROW_UUID_RE },
     liveSubagents: liveSubagentCount,

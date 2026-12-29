@@ -32,7 +32,7 @@ function world() {
     review: { id: 'j2', cwd: wt, params: { ...base, _kind: 'triage', _triage: { tipSha: SHA } } },
   };
 }
-const held = (over = {}) => ({ id: 'other', agent: { label: 'Other', program: { key: 'x', fallback: 'x' }, runs: ['bead', 'review'], lock: { hosts: ['model.example.com'], write: ['/state'], ...over } } });
+const held = (more = {}) => ({ id: 'other', agent: { label: 'Other', program: { key: 'x', fallback: 'x' }, runs: ['bead', 'review'], lock: { hosts: ['model.example.com'], write: ['/state'] }, ...more } });
 const spec = { cmd: process.execPath, args: ['-e', '1'], env: { OTHER_KEY: 'k', HTTPS_PROXY: 'http://elsewhere.example.com' } };
 const lock = (job, ext, more = {}) => lockRun({ job, ext, spec, proxyPort: () => 4242, lockTool: TOOL, ...more });
 
@@ -80,6 +80,25 @@ test('a held run is started by the lock, with its own temp folder, the run\'s en
   assert.equal(existsSync(r.env.TMPDIR), false);
 });
 
+test("a held run gets its own agent's variables and not Claude's; Claude keeps its own", (t) => {
+  const w = world();
+  Object.assign(process.env, { ANTHROPIC_API_KEY: 'a', CLAUDE_CODE_X: 'c', OTHER_TOKEN: 'o' });
+  t.after(() => { for (const k of ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_X', 'OTHER_TOKEN']) delete process.env[k]; });
+  const names = (env) => ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_X', 'OTHER_TOKEN'].filter((k) => k in env);
+  for (const job of [w.bead, w.review]) {
+    const r = lock(job, held({ env: ['OTHER_'] }));
+    r.cleanup();
+    assert.deepEqual(names(r.env), ['OTHER_TOKEN']);
+    const c = extensions.get('claude').command({ ...job, params: { model: 'default', prompt: 'p', ...job.params } }, { setting: (k, d) => d });
+    assert.deepEqual(names(c.env), ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_X']);
+  }
+});
+
+test('a bead run that names no bead is refused, for Claude too', () => {
+  const w = world();
+  for (const _beadId of ['', null, 7]) assert.throws(() => lock({ ...w.bead, params: { ...w.bead.params, _beadId } }, extensions.get('claude')), /names no bead/);
+});
+
 test('a held run does not start without the lock tool, the proxy, the approved limits or its program', () => {
   const w = world();
   assert.throws(() => lock(w.bead, held(), { lockTool: '/no/sandbox-exec' }), /is missing/);
@@ -110,6 +129,7 @@ test('the profile starts from "deny", and a path or a service name cannot add a 
   const text = lockProfile(ok);
   assert.match(text, /^\(version 1\)\n\(deny default\)/);
   assert.match(text, /\(allow network-outbound \(remote ip "localhost:4242"\)\)$/);
+  assert.match(text, /\(deny file-read\* file-write\* file-ioctl \(regex #"\^\/dev\/\(tty\|cu\)"\)\)\n\(allow [^\n]*extension "com\.apple\.sandbox\.pty"/);
   assert.doesNotMatch(text, /launchservices|appleevent|unix-socket|securityd/);
   for (const bad of ['/wt")(allow default)("', '/a\\b', '/a\nb', 'relative']) {
     for (const k of ['allowWrite', 'denyWrite', 'denyRead', 'allowRead']) assert.throws(() => lockProfile({ ...ok, [k]: [bad] }), /refuses the path/, `${k} ${bad}`);

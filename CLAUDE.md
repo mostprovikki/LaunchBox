@@ -90,7 +90,7 @@ usage- and budget-awareness. `server.js` is the HTTP/UI surface; `lib/` holds th
 `scheduler.js` (cron/admission), `runner.js` (process lifecycle and the stop ladder),
 `usage.js` + `budget.js` (account headroom), `pause.js` (pause modes), `projects.js` +
 `beads.js` (polling other repos' beads graphs), `burst.js` (budget bursts over ready
-beads), `worktree.js` (per-bead isolation), `sessions.js` (reading `~/.claude/projects`
+beads), `worktree.js` (per-bead isolation), `extensions/claude/sessions.js` (reading `~/.claude/projects`
 transcripts), `token.js` + `approval.js` (local API auth and Touch ID gating).
 
 ## Conventions & Patterns
