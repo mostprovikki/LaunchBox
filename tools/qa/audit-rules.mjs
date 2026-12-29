@@ -227,7 +227,7 @@ export const V3_ROUTES = Object.freeze([
  */
 export const WALKS = Object.freeze({
   v2: { routes: V2_ROUTES, base: '/v2/', host: '#v2-page', iconButtons: '.iconbtn', onlyWithoutText: false, loading: null },
-  v3: { routes: V3_ROUTES, base: '/v3', host: '#page', iconButtons: 'button, a[href]', onlyWithoutText: true, loading: '.sk, [aria-busy]' },
+  v3: { routes: V3_ROUTES, base: '/', host: '#page', iconButtons: 'button, a[href]', onlyWithoutText: true, loading: '.sk, [aria-busy]' },
 });
 
 /** `--ui v3` on the command line. Anything else than the two is a mistake, never the default. */

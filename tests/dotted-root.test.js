@@ -98,9 +98,9 @@ test('GET / returns 200 with the real bytes when the checkout sits under a dot-d
   const res = await fetch(base() + '/');
   assert.equal(res.status, 200, 'GET / must not 404 just because an ancestor directory starts with a dot');
   const body = await res.text();
-  // `/` is v2 since the cutover (claude-scheduler-axg.4).
-  assert.match(body, /<title>LaunchBox<\/title>/, 'must be the real v2 markup, not an error/fallback page');
-  assert.match(body, /data-theme="dark"/);
+  // `/` is v3 since claude-scheduler-6ei.20.
+  assert.match(body, /<title>LaunchBox<\/title>/, 'must be the real v3 markup, not an error/fallback page');
+  assert.match(body, /src="\/v3\/main\.js"/);
 });
 
 test('GET /v2 returns 200 with the real bytes when the checkout sits under a dot-directory', async (t) => {

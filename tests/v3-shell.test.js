@@ -38,8 +38,6 @@ test('GET /v3 renders directly, not through a redirect', async (t) => {
   assert.equal(res.status, 200);
   assert.match(res.headers.get('content-type'), /text\/html/);
   assert.match(await res.text(), /src="\/v3\/main\.js"/);
-  // `/` is still v2.
-  assert.match(await (await fetch(`${base}/`)).text(), /src="\/v2\/main\.js"/);
 });
 
 test('every file the page asks for is there, with its own type', async (t) => {

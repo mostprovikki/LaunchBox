@@ -525,13 +525,14 @@ export function createApp({
   app.get('/v2', (req, res) => {
     res.sendFile(join('v2', 'index.html'), { root: publicDir });
   });
-  // v3 is built beside v2 (claude-scheduler-6ei); an exact route for the same reason.
+  // The same page as `/`; an exact route for the same reason.
   app.get('/v3', (req, res) => {
     res.sendFile(join('v3', 'index.html'), { root: publicDir });
   });
 
   // ------------------------------------------------------ the cutover (axg)
-  // `/` is v2, unconditionally: the v2Default flag and its Touch ID switch
+  // `/` is v3 since 2026-12-30 (claude-scheduler-6ei.20), and v2 stays at /v2 until
+  // the owner says it can go. Unconditionally: the v2Default flag and its Touch ID switch
   // went with the old UI (claude-scheduler-axg.4). A stale `v2Default` row in
   // an old DB is simply never read. `/v1` links must fail loudly rather than
   // 404 or half-load a page whose files are being deleted, so it answers 410
@@ -540,7 +541,7 @@ export function createApp({
   // Ahead of express.static, which would otherwise answer
   // `/` first (404, now that public/ holds no index). Only the literal root is matched.
   app.get('/', (req, res) => {
-    res.sendFile(join('v2', 'index.html'), { root: publicDir });
+    res.sendFile(join('v3', 'index.html'), { root: publicDir });
   });
 
   app.get('/v1', (req, res) => {

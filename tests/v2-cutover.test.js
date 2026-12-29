@@ -1,5 +1,5 @@
-// Cutover (claude-scheduler-axg): v2 must stand alone once the old public/ root
-// is deleted. These tests pin v2's dependencies on files outside public/v2/.
+// Which page is where. `/` is v3 since 2026-12-30 (claude-scheduler-6ei.20); v2 stays at /v2
+// until the owner says it can go (6ei.21). Before that (claude-scheduler-axg) `/` was v2.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
@@ -44,7 +44,41 @@ test('v2 favicon is served from v2 assets', async (t) => {
   assert.match(res.headers.get('content-type') || '', /^image\/svg\+xml/);
 });
 
-// C2 (claude-scheduler-axg.4): the switch is gone. `/` is v2 with no setting
+const V3 = /<script type="module" src="\/v3\/main\.js">/;
+const V2 = /<div id="v2-page"/;
+const pageAt = async (base, path) => {
+  const res = await fetch(base + path, { redirect: 'manual' });
+  assert.equal(res.status, 200, path);
+  return res.text();
+};
+
+test('GET / serves v3, and /v3 is the same page', async (t) => {
+  const { server, base } = await boot();
+  t.after(() => server.close());
+  const root = await pageAt(base, '/');
+  assert.match(root, V3);
+  assert.doesNotMatch(root, V2);
+  assert.equal(root, await pageAt(base, '/v3'));
+  // Every file the page names has a full address, so it loads from / as it does from /v3.
+  const files = [...root.matchAll(/(?:src|href)="([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(files.length >= 4);
+  for (const f of files) {
+    assert.match(f, /^\/v[23]\//);
+    await pageAt(base, f);
+  }
+});
+
+test('GET /v2 still serves v2', async (t) => {
+  const { server, base } = await boot();
+  t.after(() => server.close());
+  for (const path of ['/v2', '/v2/']) {
+    const page = await pageAt(base, path);
+    assert.match(page, V2);
+    assert.doesNotMatch(page, V3);
+  }
+});
+
+// C2 (claude-scheduler-axg.4): the switch is gone. No setting is
 // consulted, and an old `/v1` link fails loudly instead of serving a page
 // that is about to be deleted.
 test('/v1 answers 410 Gone and points at /', async (t) => {
@@ -58,16 +92,13 @@ test('/v1 answers 410 Gone and points at /', async (t) => {
   assert.doesNotMatch(body, /<title>Scheduler<\/title>/, 'must not be the old UI');
 });
 
-test('/ serves v2 even with a stale v2Default=0 left in settings', async (t) => {
+test('/ does not look at a stale v2Default=0 left in settings', async (t) => {
   const { server, base, db } = await boot();
   t.after(() => server.close());
   // A DB written before C2 may still carry the flag OFF; it must not matter.
   db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('v2Default', '0')").run();
 
-  const res = await fetch(base + '/', { redirect: 'manual' });
-  assert.equal(res.status, 200);
-  const body = await res.text();
-  assert.match(body, /<title>LaunchBox<\/title>/);
+  assert.match(await pageAt(base, '/'), V3);
 });
 
 test('the ui-default switch and uiDefault setting are gone', async (t) => {

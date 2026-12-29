@@ -1,7 +1,7 @@
 # LaunchBox v3 and the matching Front Desk phone page
 
-Status: **mock, waits for the owner's OK**. The running UI is v2 (`public/v2`), so this is v3.
-Nothing here is served by the daemon. Every name and number in the mock is made up.
+Status: **built, and the page at `/` since 2026-12-30** (`public/v3`). v2 stays at `/v2` for a while.
+This folder is the mock and the spec; nothing here is served by the daemon. Every name and number in the mock is made up.
 
 | File | What it is |
 |---|---|

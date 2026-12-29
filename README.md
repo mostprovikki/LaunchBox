@@ -103,7 +103,9 @@ The pages you see come from the approved copy, so a merge changes nothing until 
 background service has no terminal to ask in: it waits, and you approve with
 `node start.mjs approve`. Not covered: the packages in `node_modules`.
 
-**The sessions dashboard** (`lib/dashboard.js`, `/v3` → Sessions → Dashboard) is a separate program,
+**Two UIs for now.** The page at `/` is v3. The one before it is still at `/v2`, for a while.
+
+**The sessions dashboard** (`lib/dashboard.js`, Sessions → Dashboard) is a separate program,
 [claude-sessions-dashboard](https://github.com/wannabemrrobot/claude-sessions-dashboard): clone it
 into this folder to have it. LaunchBox starts it when you first open it, on `LB_PORT` + 3. Only a
 signed-in LaunchBox page gets its address, it can reach nothing outside this Mac, and its Delete is

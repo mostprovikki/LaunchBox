@@ -3,7 +3,9 @@
 Status: **agreed 2026-09-26**. Owner: vigneshwar.mk. Suite grammar: none —
 LaunchBox is standalone; `system_migration/docs/design/suite.md` is the media-apps suite and
 does not apply here.
-Every UI change to `/v2` cites a section of this file (design-gate) or proposes a change to it
+The UI is v3 (`public/v3`, at `/` since 2026-12-30; spec: `docs/design/v3/README.md`). v2 stays at
+`/v2` for a while, frozen: only faults are fixed there.
+Every UI change cites a section of this file (design-gate) or proposes a change to it
 (§9 changelog). Revise it; do not work around it.
 
 ## 1. Users and modes
@@ -23,14 +25,14 @@ when unattended work lands safely, so reviewing what came back is the payoff.
 
 | # | When… | I want… | so I can… | Reach | Surface |
 |---|---|---|---|---|---|
-| 1 | I sit down | to see whether anything needs me | decide to review now or later | zero clicks | Overview |
-| 2 | a bead finished on a branch | merge or discard it | land work on main | one click (Overview → Inbox), then Touch ID | Inbox |
-| 3 | a run was handed back | see its reason, then read the log or hold it | fix the bead, or take it myself | one click from Inbox selection | Inbox |
-| 4 | a run failed | the log at the failure point | understand why | one click from Inbox or Runs | Run log |
-| 5 | I plan today | see headroom and overnight spend | decide whether to burst | zero clicks | Overview |
+| 1 | I sit down | to see whether anything needs me | decide to review now or later | zero clicks | Today |
+| 2 | a bead finished on a branch | merge or discard it | land work on main | one click, then Touch ID | Today |
+| 3 | a run was handed back | see its reason, then answer, read the log or hold it | fix the bead, or take it myself | one click (open the row) | Today |
+| 4 | a run failed | the log at the failure point | understand why | one click from Today or Runs | Runs |
+| 5 | I plan today | see headroom and overnight spend | decide whether to burst | zero clicks | Today |
 
 Jobs of other modes:
-- Glance check: jobs 1 and 5 (Overview, zero clicks).
+- Glance check: jobs 1 and 5 (Today, zero clicks).
 - Planning: activate a project, burst a project's ready beads. Burst is one click from both the
   Projects list row and the Project page. Activation stays on the Project page.
   See which cron job eats headroom, to retune it: token totals (last 7 days) as meta text on
@@ -46,79 +48,47 @@ Jobs of other modes:
 
 | Surface | Archetype | Top job | Opens from | Leaves to |
 |---|---|---|---|---|
-| Overview | Monitor | job 1, job 5 | app open | Inbox (needs-me count), Runs (running now) |
-| Inbox | Workbench | jobs 2–3 | Overview count, nav | Review (merge), Run log |
-| Review (per project) | Workbench | merge/discard one project's branches | Inbox, Project | Inbox |
-| Runs → run log | Browser → Workbench | find a run → read why | nav, Inbox | Runs (Esc/back) |
-| Projects | Browser | see which repos are tracked; burst one | nav | Project |
-| Project | Workbench | ready beads, burst, activate/pause | Projects | Review, Graph |
-| Plan dialogs | Guided flow | plan a budget burst | Project, Projects row | the surface it opened from |
-| Jobs + job dialog | Admin | create/edit a cron job | nav | — |
-| Settings | Admin | budgets, pause modes | nav | — |
-| Sessions / session | Browser | find and resume a past session | Settings or footer link (demoted) | — |
-| Graph | Browser | read-only bead graph | Project | Project |
+| Today | Monitor + Workbench | jobs 1, 2, 3, 5 | app open, side bar | Runs (a count, a run), Projects |
+| Runs | Browser → Workbench | job 4: find a run → read why | side bar, Today | the list (back) |
+| Jobs | Admin | create/edit a cron job | side bar | Runs |
+| Projects | Browser → Workbench | ready beads, burst, activate/pause, hold, graph | side bar | Runs |
+| Sessions | Browser | find and resume a past session | side bar | Dashboard (a frame) |
+| Settings | Admin | budgets, pause, limits, usage history | side bar | — |
+| Dialogs: burst, week, add a project | Guided flow | plan a budget burst | Projects, Jobs, search box | the page it opened from |
+| Search box | Search | go to a page, or do a thing by name | every page | — |
 
-Transitions: `Monitor (Overview) --count--> Workbench (Inbox) --select--> detail --Log--> Workbench (run log) --back--> Inbox`.
-The Overview carries no merge, log or burst controls. The Inbox carries no filters beyond its
-two groups.
+Lists and details share a page: list left, the open item right; one column under 940 px. v2's
+Overview, Inbox and Review are Today; its Project and Graph are in Projects. Old addresses lead there.
 
 ## 3. Frequency and session shape
 
-- **Morning review:** opens on Overview. Status light says whether anything needs you. Click
-  the needs-me count, work down the Inbox until it is empty. Done = Inbox empty.
-- **Glance check:** Overview only. Done = light is green, or you know why it isn't.
+- **Morning review:** opens on Today. The headline says whether anything needs you. Work down
+  the list until it is empty. Done = "Nothing needs you".
+- **Glance check:** the headline of Today. Done = "Nothing needs you", or you know what does.
 - **Planning:** Projects → Project → burst or activate. Done = the burst is scheduled.
 
 ## 4. Reach tiers
 
 | Tier | Rule | Contents |
 |---|---|---|
-| Zero clicks | the page is the answer | Overview: status light + the four numbers (§5) |
-| One click | visible at rest | Inbox count on Overview; Inbox items; burst on Projects row and Project page; Review from a selected branch item |
-| Two clicks | behind a selection or dialog | merge/discard (Review, then Touch ID); log / hold on a handed-back item |
-| Nav / menu | everything else | Jobs, Settings, Sessions, Graph, usage history |
-
-Optional keys on Inbox: ↑↓ move selection, Enter = primary action, L = log, H = hold.
+| Zero clicks | the page is the answer | Today: the headline, the two cards, the budget dial, what runs now, the rows that need you |
+| One click | visible at rest, or in the one open row | merge/discard (then Touch ID; discard takes two taps); answer, run again, log or hold on a handed-back row; burst on a project |
+| Two clicks | behind a selection or dialog | see changes; hold or triage on a project; the sessions dashboard |
+| Side bar / search | everything else | Runs, Jobs, Projects, Sessions, Settings, usage history |
 
 ## 5. Density and action stance
 
-- **Overview (Monitor):** status light (ok / warn / bad) with a one-line state ("Nothing needs
-  you", "Waiting on you", "Cannot run beads") and why. A daemon fault (e.g. the claude binary is
-  missing) is a red banner with one fix link. Below it:
-  - **needs-you card**, the largest: the count, what it is made of, and *Open Inbox* (the one
-    action on the page) → decides "review now?"; **running now** (count, pause state) sits
-    beside it in the top row → "don't touch that repo"; opens Runs;
-  - **headroom left** (weekly % left, large, and "as of" time) → "can I burst today?". With
-    Settings → *Overview headroom* = **Meters** (default) it adds Week and 5-hour meters (fill
-    = % used, the chips' reading; ticks at Warn at and the guard line; reset times), plus one
-    per-model week line only when that model is tighter than the account week. **Numbers
-    only** keeps the 5-hour % as a line beneath. Shares row 2 with spend, equal columns;
-  - **LaunchBox spend** card: two large numbers — since last visit, and last 7 days (% of the
-    weekly window) — and one thin share bar of the last 7 days by project, **names only, no
-    numbers** → "which project is eating headroom, by how big a margin, so I reprioritise".
-    Exact figures live on Runs.
-  No list at rest. Mockups: `docs/design/mockups/overview-flavours.html` (Option 2),
-  `docs/design/mockups/overview-meters.html` (headroom meters, layout).
-- **Inbox (Workbench, triage split):** list on the left, grouped *waiting to merge* /
-  *handed back*; detail on the right for the selected item. Actions appear **only for the
-  selected item**, never per row at rest. Primary action moves with state: branch → *Review*;
-  handed back → *Log*, with *Hold* secondary.
-- **Projects (Browser):** one action at rest per row: *Burst*. Everything else is on the
-  Project page. A held project stays in its group; its meta line reads "on hold since 2 h ago"
-  (no chip, no action).
-- **Project (Workbench):** *Burst* primary; activate/pause as the one state control; *Poll now*,
-  *Dependency graph* and *Remove project…* in a ⋯ menu. Poll now and the graph also have
-  in-place shortcuts where they act: "polled 25 min ago · ↻ Poll now" (relative time) at the
-  foot of the Ready card, "graph →" in the Up next header. A "N waiting to merge → Review in
-  Inbox" strip appears only when N > 0. An "On hold since … · Lift hold" strip appears only
-  while the project is held (adding "the phone may lift it" when that switch is on); *Hold* and
-  the check item *Phone may lift a hold* sit in the ⋯ menu. Three facts: **Ready** (wider, larger number), Running
-  here, Permission mode. Then **Up next** (ready beads: priority badge, short id, title, type on
-  line 2; right: "unblocks N" when N > 0, "filed … ago"), **Recent runs** (status dot, short id,
-  bead title; line 2 starts with the status word; right: time, *Log →*, whole row opens the log),
-  and a collapsed *Declared config*. Both lists share one grid: ids and titles start at the same
-  x. Mockup: `docs/design/mockups/project-flavours.html` (Option 2). A collapsed *Merge triage · <mode>* section sits under *Declared config*: Off / Shadow, the shadow count, and the always-review patterns, caps and reviewer model behind one Save.
+- **Today:** the headline is a sentence ("Three things need you"). Under it two cards, *since you
+  last looked* and *the next 10 hours*, painted with the sky of the hour. Then the rows that need
+  you: **one row open at a time, every action inside it**, nothing per row at rest. Budget dial, what runs now
+  and the week's spend stand beside. A day on which nothing ran still answers.
+- **A fault is a bar** over the page, apricot and never red, with one fix.
+- **Runs, Jobs, Projects, Sessions:** a list and one open item. One primary action per item;
+  the rest is quiet or in its menu. Counts only where they filter.
+- **Project:** *Burst* primary, one state control (activate/pause), a held project says so in a strip.
 - **Admin surfaces:** one Save per section; destructive edits confirm.
+- What each row offers, in every state: `docs/design/v3/README.md`, section 2. The v2 density rules are in
+  git (`git log -p -- docs/design/launchbox.md`).
 
 ## 6. Vocabulary
 
@@ -141,9 +111,8 @@ Optional keys on Inbox: ↑↓ move selection, Enter = primary action, L = log, 
 bead. Bead type (task / bug / feature) is neutral grey text; red and yellow stay reserved for run
 state and priority.
 
-**One number, one place:** the needs-me count lives on Overview and as the Inbox nav badge
-(the same number, the Inbox's own size). Headroom lives on Overview; the appbar usage chips
-are a glance copy and must show the same reading and "as of" time.
+**One number, one place:** the needs-me count is Today's headline and the count at the top of every
+page (the same number). Headroom lives on Today.
 
 ## 7. Refused, and removed
 
@@ -189,11 +158,11 @@ are a glance copy and must show the same reading and "as of" time.
 
 ## 9. Visual system, and changelog
 
-Stylesheets `public/v2/assets/system.css` + `launchbox.css`; dark default, light supported
-(`theme.js`); IBM Plex Sans/Mono. Decided, not inherited: the owner chose on 2026-09-26 to keep
-the current `/v2` styles as the visual system.
+Stylesheet `public/v3/assets/v3.css`, a copy of `docs/design/v3/v3.css`; light default, dark on
+neutral dark greys; local fonts (Bricolage Grotesque, Instrument Sans, IBM Plex Mono). The owner chose
+the Morning look on 2026-12-26. v2 keeps `public/v2/assets/`.
 
-Mockups (Option 2 chosen in each): `docs/design/mockups/inbox-flavours.html`, `projects-flavours.html`, `overview-flavours.html`, `project-flavours.html`.
+v2 mockups (Option 2 chosen in each): `docs/design/mockups/inbox-flavours.html`, `projects-flavours.html`, `overview-flavours.html`, `project-flavours.html`.
 
 | Date | Change | Proposed by | Reason |
 |---|---|---|---|
@@ -213,3 +182,4 @@ Mockups (Option 2 chosen in each): `docs/design/mockups/inbox-flavours.html`, `p
 | 2026-12-28 | New bar under the app bar: "No bead can start. LaunchBox's own limits changed since you approved them: …" with one button, *Approve*, then Touch ID. Only while the seal does not match; it goes before the pause bar | owner approved the plan on claude-scheduler-2g5 | gate: `job:` serves job 1 (whether anything needs me), as a fault bar like the two existing ones; `surface:` app bar slot, no new element at rest; `reach:` zero clicks, matches; `screen:` +1 bar only in that state; `rule:` leans on §5 "a daemon fault is a banner with one fix". Apricot, not red: nothing failed, something waits |
 | 2026-12-29 | The limits bar loses its *Approve* button and says to restart LaunchBox in its terminal. A branch that changes LaunchBox's own pages or code is *Look closer*, never *Ready to merge*, with the reason first | owner, on claude-scheduler-wuu: a changed page could mislead, so approval needs reading, a typed sentence and Touch ID | gate: `job:` serves job 1; `surface:` app bar slot and a Today row, no new element; `screen:` removes one button, adds one reason line; approval moves out of the page because a changed page cannot vouch for itself |
 | 2026-12-29 | Sessions: one quiet link *Dashboard* in the list head opens the separate Claude sessions dashboard in a frame. No side bar entry | owner: search every past prompt and resume from LaunchBox; in a remote corner, as a frame, with its own look | gate: `job:` find and resume a past session (demoted, weekly); `reach:` two clicks; `screen:` +1 link; not a second search of the same thing: the list looks at names and first messages, the dashboard at every prompt |
+| 2026-12-30 | **v3 is the page at `/`.** §1 (reach), §2, §3, §4, §5 and §9 describe v3. v2 stays at `/v2`, frozen, until the owner says it can go (about 2027-01-06) | owner, after using v3: "It's good" | one UI to keep good; v2 is the way back for now, and git after that |

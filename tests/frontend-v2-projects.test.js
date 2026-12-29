@@ -16,6 +16,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join, dirname } from 'node:path';
 import { JSDOM } from 'jsdom';
+import { waitFor } from './helpers.js';
 import {
   fmtTime, fmtDate, relAgo, readyText, readyIsStale, projectActions, isResume,
   summaryBits, cardBanner, priorityPill, claimOrder, beadAge, beadMeta,
@@ -545,7 +546,7 @@ test('jsdom: project detail renders the facts, the ready table in claim order, a
   });
   const { default: project } = await import(`../public/v2/pages/project.js?case=detail${Date.now()}`);
   project(new URLSearchParams('id=p1'));
-  await settle(); await settle(); await settle();
+  await waitFor(() => document.querySelector('#v2-page [data-bead]'));
 
   const page = document.querySelector('#v2-page');
   assert.match(page.textContent, /webapp-billing/);

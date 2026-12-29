@@ -728,9 +728,10 @@ test('Jobs and Runs do not take each other’s list for their own', async (t) =>
 test('the form of the job before does not listen on', async (t) => {
   const { go, wrote, asked } = await open(t, [job('j1'), claude('j2')], { hash: '#jobs/j1', replies: { 'PUT /api/jobs/j2': claude('j2') } });
   await go('#jobs/j2');
+  const before = asked().length; // on a slow machine j1 was asked for while it was still open
   fill('rows.0.time', '18:00');
   await settle(PREVIEW_MS);
-  assert.deepEqual([...new Set(asked().map((b) => b.jobId))], ['j2']);
+  assert.deepEqual([...new Set(asked().slice(before).map((b) => b.jobId))], ['j2']);
   await press(act('add-row'));
   assert.equal($$('.sched .r').length, 2);
   assert.equal(control('name').value, 'Docs tidy');
