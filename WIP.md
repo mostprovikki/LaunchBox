@@ -11,13 +11,6 @@ memory directory. Scheduled runs never append here; their record is the bead not
 
 ## In progress
 
-**claude-scheduler-6ei.18 (v3 in a real browser).** Work is merged (`edd1511`), evidence is on the bead.
-Open only because the real Touch ID prompt was never seen from v3: the sandbox used a stub. To
-close it: after the next start, do one Touch ID action from `/v3`, note what the prompt said.
-Merged after it: approve before live (`a3e204d`), the sessions dashboard (`e49fe0f`), dark greys
-(`499744e`, colours not yet looked at in a browser by the session that wrote this).
-Then `.19` (the owner uses v3 for a morning), `.20` (v3 at `/`), `.21` (v2 goes).
-
 **claude-scheduler-tlh (flaky sessions test).** Fixed; the cause was a leaked 8 s poll. Open only for
 its proof: 20 full `npm test` runs in a row under load. Do not start that without the owner's yes.
 The capped, twice-reviewed runner is kept outside the repo; its path is in the bead's notes.
