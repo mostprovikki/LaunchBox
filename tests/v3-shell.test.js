@@ -116,10 +116,11 @@ async function open(hash = '', change = {}, theme = null) {
           return answer(200, world.pause);
         }
       }
-      // What Runs, Jobs, Projects and Sessions ask for, see their own tests.
+      // What the other pages ask for, see their own tests.
       const own = { '/api/runs': { runs: [] }, '/api/jobs': { jobs: [] }, '/api/jobs/tokens': { byJob: {} }, '/api/extensions': { extensions: [] },
         '/api/projects': { projects: [], bd: null }, '/api/v2/inbox': { waiting: [], handedBack: [] },
-        '/api/sessions': { sessions: [], root: '/x' }, '/api/sessions/s1': { session: null } }[path.split('?')[0]];
+        '/api/sessions': { sessions: [], root: '/x' }, '/api/sessions/s1': { session: null },
+        '/api/settings': { usageShow: 'banner', reserveFiveHourPct: 80, reserveWeeklyPct: 95, extensions: {} }, '/api/usage': { windows: {} }, '/api/usage/history': { snapshots: [] }, '/api/awake': { mode: 'off', until: null, active: false } }[path.split('?')[0]];
       if (own) return answer(200, own);
       const key = { '/api/v2/today': 'today', '/api/v2/overview': 'overview', '/api/pause': 'pause', '/api/v2/guards': 'guards' }[path];
       assert.ok(key, `the frame asked for ${path}`);
