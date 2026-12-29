@@ -1,7 +1,8 @@
 // /v3 starts here: the pages, the frame, then the address.
 import { onAuthState } from '../v2/api.js';
 import { registerRoute, startRouter, captureTokenFromHash, onRoute } from './router.js';
-import { PAGES, mountChrome, offReason, setRoute } from './chrome.js';
+import { PAGES, mountChrome, offReason, onSearch, setRoute } from './chrome.js';
+import { openPalette } from './palette.js';
 import { disableMutatingControls, mountTip, setDisabledReason } from './ui.js';
 import jobs from './pages/jobs.js';
 import projects from './pages/projects.js';
@@ -27,6 +28,7 @@ new MutationObserver((records) => {
 }).observe(document.body, { childList: true, subtree: true });
 
 onRoute(setRoute);
+onSearch(openPalette);
 mountTip();
 captureTokenFromHash(); // before the first request, or that one goes out without the key
 mountChrome();

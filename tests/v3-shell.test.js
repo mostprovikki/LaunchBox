@@ -434,9 +434,11 @@ test('the words of data-tip show for the mouse and for the keyboard, as text', a
 
 test('Cmd+K and the search button open what was given to onSearch', async () => {
   await open();
+  // main.js gives it the search box, see tests/v3-dialogs.test.js.
+  const { onSearch } = await import('../public/v3/chrome.js');
+  onSearch(null);
   await click($('[data-act="search"]'));
   assert.equal(words('#toast'), 'Search is not ready yet.');
-  const { onSearch } = await import('../public/v3/chrome.js');
   let opened = 0;
   onSearch(() => { opened++; });
   await click($('[data-act="search"]'));
