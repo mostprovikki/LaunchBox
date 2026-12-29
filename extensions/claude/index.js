@@ -1,11 +1,8 @@
 import { execSync } from 'node:child_process';
-import { existsSync, statSync, realpathSync } from 'node:fs';
-import { join } from 'node:path';
+import { statSync, realpathSync } from 'node:fs';
 import { splitArgs } from '../../lib/validate.js';
-import { dataDir } from '../../lib/paths.js';
-import { BD_RUN_ACTOR } from '../../lib/beads.js';
-import { allowedTools, beadRunEnv, runSettings, triageSettings, triageAllowedTools, writeRunGitConfig, runHooksDir, shq } from '../../lib/run-profile.js';
-import { guardProblem } from '../../lib/guard-files.js';
+import { allowedTools, runSettings, triageSettings, triageAllowedTools, shq } from '../../lib/run-profile.js';
+import { beadContext, reviewContext } from '../../lib/run-lock.js';
 import { createFormatter } from './formatter.js';
 import { readUsage } from './usage.js';
 import { createSessionIndex, liveSubagentCount, readSessionImage, ROW_UUID_RE } from './sessions.js';
@@ -23,29 +20,14 @@ export function isTriageRun(params) {
 
 export const TRIAGE_TOOLS = ['Read', 'Glob', 'Grep'];
 
-// The seal (lib/guard-files.js): no unattended run starts under limits the owner has not approved.
-// Here and not only in lib/projects.js, which bead runs may edit.
-function requireApprovedGuards() {
-  const why = guardProblem();
-  if (why) throw new Error(why);
-}
-
-const nonEmpty = (v) => typeof v === 'string' && v.length > 0;
-
 function triageRun(job, args) {
-  const p = job.params;
-  const need = { cwd: job.cwd, _projectPath: p._projectPath, _commonDir: p._commonDir, _projectId: p._projectId, 'tipSha (_triage.tipSha)': p._triage?.tipSha };
-  for (const [k, v] of Object.entries(need)) {
-    if (!nonEmpty(v)) throw new Error(`triage run has no ${k}; refusing to run it unconfined`);
-  }
-  if ('_beadId' in p) throw new Error('a triage run must not name a bead (_beadId); refusing to run it');
-  requireApprovedGuards();
+  const { dirs, env } = reviewContext(job);
   // No extraArgs and no permMode: a reviewer's confinement is not configurable.
   args.push('--restricted', '--strict-mcp-config', '--tools', TRIAGE_TOOLS.join(' '),
     '--permission-mode', 'dontAsk',
-    '--settings', JSON.stringify(triageSettings({ cwd: job.cwd, projectPath: p._projectPath, commonDir: p._commonDir, dataDir: dataDir() })),
-    '--allowedTools', ...triageAllowedTools({ cwd: job.cwd }));
-  return { args, env: beadRunEnv(process.env, {}), envMode: 'replace' };
+    '--settings', JSON.stringify(triageSettings(dirs)),
+    '--allowedTools', ...triageAllowedTools({ cwd: dirs.cwd }));
+  return { args, env, envMode: 'replace' };
 }
 
 // `--restricted` removes Bash unless `--tools` names it (Bash probed, CLI 2.1.322).
@@ -60,40 +42,16 @@ const BEAD_MODE = { default: 'dontAsk', acceptEdits: 'acceptEdits', auto: 'accep
 
 function beadRun(job, args) {
   const p = job.params;
-  for (const k of ['_projectPath', '_commonDir', '_projectId']) {
-    if (typeof p[k] !== 'string' || !p[k]) throw new Error(`bead run ${p._beadId} has no ${k}; refusing to run it unconfined`);
-  }
-  // Written at activation (lib/projects.js adoptDeclaration). Without it git
-  // would find no hooks at all and the leak-check would silently not run.
-  const hooks = runHooksDir(p._projectId);
-  if (!existsSync(join(hooks, 'commit-msg'))) {
-    throw new Error(`project ${p._projectId} has no trusted run hooks; pause and re-activate it`);
-  }
-  requireApprovedGuards();
+  const { dirs, env } = beadContext(job);
   const mode = BEAD_MODE[p.permMode] ?? 'dontAsk';
-  const ctx = {
-    permMode: p.permMode, cwd: job.cwd, projectPath: p._projectPath, commonDir: p._commonDir,
-    wtPath: p._wtPath ?? job.cwd, dataDir: dataDir(), beadId: p._beadId,
-  };
   // claude-scheduler-3xc.1: no user, project or local settings (so no
   // repo-committed hooks) and no MCP servers. extraArgs is ignored: bead rows
   // never set it, and a future writer must not be able to re-add a bypass flag
   // through it.
   args.push('--restricted', '--strict-mcp-config', '--tools', BEAD_TOOLS.join(' '),
     '--permission-mode', mode, ...(mode !== 'dontAsk' ? ['--permission-prompts', 'none'] : []),
-    '--settings', JSON.stringify(runSettings(ctx)),
+    '--settings', JSON.stringify(runSettings(dirs)),
     '--allowedTools', ...allowedTools({ permMode: p.permMode, projectPath: p._projectPath, beadId: p._beadId, gates: p._gates ?? null }));
-  const extra = {
-    GIT_CONFIG_GLOBAL: writeRunGitConfig(job.id, p._gitIdentity),
-    GIT_CONFIG_NOSYSTEM: '1',
-    // Overrides any core.hooksPath in the repo's own config (`.beads/hooks`).
-    GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.hooksPath', GIT_CONFIG_VALUE_0: hooks,
-    BEADS_ACTOR: BD_RUN_ACTOR,
-  };
-  // A bead run's QA instance slot (lib/projects.js, claude-scheduler-9u2): its
-  // qa:v2 sandboxes read it to bind that instance's ports, not the primary's.
-  if (Number.isInteger(p._qaInstance)) extra.CS_INSTANCE = String(p._qaInstance);
-  const env = beadRunEnv(process.env, extra);
   return { args, env, envMode: 'replace' };
 }
 
@@ -122,12 +80,13 @@ export default {
 
   description: 'Run a headless Claude Code session with a goal prompt.',
 
-  // What the core may ask of Claude (lib/agents.js). `bead` and `review` are the runs that
-  // command() below confines: beadRun() and triageRun().
+  // What the core may ask of Claude (lib/agents.js). `own`: Claude Code sandboxes each command
+  // it runs, with the settings that beadRun() and triageRun() give it.
   agent: {
     label: 'Claude',
     program: { key: 'claudePath', fallback: 'claude' },
-    confines: ['bead', 'review'],
+    runs: ['bead', 'review'],
+    lock: 'own',
     readUsage,
     sessions: { createIndex: createSessionIndex, readImage: readSessionImage, ROW_UUID_RE },
     liveSubagents: liveSubagentCount,

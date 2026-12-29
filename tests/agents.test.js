@@ -19,10 +19,10 @@ test('Claude is the only agent, and a project that names none gets it', () => {
 test('a job type that is not an agent, or not one for this kind of run, is refused in words', () => {
   assert.match(agents.forRun({ agent: 'command' }, 'bead').problem, /"command", which LaunchBox does not have/);
   assert.match(agents.forRun({ agent: 'gone' }, 'bead').problem, /"gone"/);
-  const half = createAgents(new Map([['x', { id: 'x', agent: { confines: ['review'] } }], ['y', { id: 'y', agent: {} }]]));
-  assert.match(half.forRun({ agent: 'x' }, 'bead').problem, /sets no limits for unattended beads/);
+  const half = createAgents(new Map([['x', { id: 'x', agent: { runs: ['review'], lock: 'own' } }], ['y', { id: 'y', agent: { runs: ['review'] } }]]));
+  assert.match(half.forRun({ agent: 'x' }, 'bead').problem, /does not take beads/);
   assert.equal(half.forRun({ agent: 'x' }, 'review').problem, null);
-  assert.match(half.forRun({ agent: 'y' }, 'review').problem, /sets no limits for unattended reviews/);
+  assert.match(half.forRun({ agent: 'y' }, 'review').problem, /nothing would hold "y" on unattended reviews/);
 });
 
 test('.scheduler.json may name the agent; a value that is not a name is an error', () => {

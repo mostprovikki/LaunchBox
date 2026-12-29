@@ -51,6 +51,7 @@ import {
 import { next24hOf, sinceSummary, nextSummary, needsList, failedJobRuns, dismissedAt, recordDismissed, DEFAULT_SINCE_MS } from './lib/today.js';
 import { startUninstall } from './lib/uninstall.js';
 import { createAgents, DEFAULT_AGENT } from './lib/agents.js';
+import { startRunLocks } from './lib/run-lock.js';
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 // Ceiling on one confirmed burn-down plan. A plan is a preview a human read: at
@@ -3018,10 +3019,13 @@ export async function main({ publicDir, dashboardFile = join(ROOT, DASHBOARD_FIL
   // controller (to refuse work) — so admit reads `pause` late, through the
   // closure, rather than the two being built in an impossible order.
   let pause = null;
+  // The way out for a run that LaunchBox itself holds. Claude holds its own, so today this starts nothing.
+  const locks = await startRunLocks(agents);
   const runner = createRunner({
     db,
     extensions,
     usage,
+    proxyPort: locks.proxyPort,
     // Being paused outranks any budget reason, and is the more useful thing to
     // tell the user.
     admit: (job, trigger, opts) => pause?.gate(job, trigger, opts) ?? budget.admit(job, trigger, opts),

@@ -33,6 +33,6 @@ Field spec types: `text · textarea · select · number · checkbox` (see `_temp
 
 ## An agent
 
-A bead or a merge review goes only to an extension that declares `agent` (the contract: `lib/agents.js`). It names the program's setting, a label, and `confines`: the unattended runs whose limits its own `command()` sets up. LaunchBox gives it no other kind. `readUsage`, `sessions` and `liveSubagents` are optional. A project picks its agent with `"agent": "<id>"` in `.scheduler.json`; without it, `claude`. An active project keeps the agent its owner approved.
+A bead or a merge review goes only to an extension that declares `agent` (the contract: `lib/agents.js`). It names the program's setting, a label, the unattended work it takes (`runs`), and what holds such a run (`lock`): `'own'` for a program with its own sandbox, or `{hosts, write, read, mach}` to run it whole under LaunchBox's lock (`lib/run-lock.js`, `docs/superpowers/specs/2026-12-30-run-lock-design.md`). Without a lock it gets no unattended work. `readUsage`, `sessions` and `liveSubagents` are optional. A project picks its agent with `"agent": "<id>"` in `.scheduler.json`; without it, `claude`. An active project keeps the agent its owner approved.
 
 The `claude/` extension exercises every hook — use it as the full reference; `command/` is the minimal one.
