@@ -233,7 +233,7 @@ test('main() serves what start.mjs gives it, and server.js alone does not start 
   assert.match(src, /const app = createApp\(\{[^}]*\bpublicDir\b[^}]*\}\);/);
   assert.match(src, /express\.static\(publicDir\)/);
   assert.doesNotMatch(src, /static\(join\(ROOT|root: ROOT/);
-  assert.match(readFileSync(join(ROOT, 'start.mjs'), 'utf8'), /assertApproved\(\{ root, dataDir \}\)[\s\S]*await main\(\{ publicDir: approvedPublicDir\(dataDir\) \}\)/);
+  assert.match(readFileSync(join(ROOT, 'start.mjs'), 'utf8'), /assertApproved\(\{ root, dataDir \}\)[\s\S]*await main\(\{\s+publicDir: approvedPublicDir\(dataDir\),/);
 });
 
 test('with no terminal to type in, it waits and loads nothing', async (t) => {

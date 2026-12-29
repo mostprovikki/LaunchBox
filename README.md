@@ -103,6 +103,12 @@ The pages you see come from the approved copy, so a merge changes nothing until 
 background service has no terminal to ask in: it waits, and you approve with
 `node start.mjs approve`. Not covered: the packages in `node_modules`.
 
+**The sessions dashboard** (`lib/dashboard.js`, `/v3` → Sessions → Dashboard) is a separate program,
+[claude-sessions-dashboard](https://github.com/wannabemrrobot/claude-sessions-dashboard): clone it
+into this folder to have it. LaunchBox starts it when you first open it, on `LB_PORT` + 3. Only a
+signed-in LaunchBox page gets its address, it can reach nothing outside this Mac, and its Delete is
+refused, because LaunchBox deletes a session only with Touch ID.
+
 What this deliberately does **not** defend against: code already running as you. Such code can run
 your command directly instead of asking the scheduler to schedule it, so gating the API buys little
 there. The approval layer exists for the narrower cases where it does help — macOS grants

@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { createApproval } from './lib/approval.js';
-import { approvedPublicDir, askOwner, assertApproved, liveStatus } from './lib/live-check.js';
+import { approvedFile, approvedPublicDir, askOwner, assertApproved, liveStatus } from './lib/live-check.js';
 import { nodeVersionProblem } from './lib/node-version.js';
 import { dataDir as currentDataDir, env, explicitDataDir, legacyDataDir } from './lib/paths.js';
 import { legacyInstallBlocks } from './lib/startup-guard.js';
@@ -59,4 +59,7 @@ if (onlyApprove) {
 const { main } = await import('./server.js');
 // After the load: what was loaded is what was approved, or it does not start.
 try { assertApproved({ root, dataDir }); } catch (err) { stop(err.message); }
-await main({ publicDir: approvedPublicDir(dataDir) });
+await main({
+  publicDir: approvedPublicDir(dataDir),
+  dashboardFile: approvedFile(dataDir, 'claude-sessions-dashboard/claude-sessions'),
+});

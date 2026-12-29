@@ -49,7 +49,7 @@ const openSession = () => seen.sessions?.find((s) => s.id === pick.id) ?? (far?.
 const folderGone = (s) => s.cwdGuessed || noFolder.has(s.id);
 
 // ---- markup -------------------------------------------------------------------
-const FRAME = `<div class="split"><div class="list"><div class="lh"><div class="top"><h1 style="font-size:var(--t-pane)">Sessions</h1></div>
+const FRAME = `<div class="split"><div class="list"><div class="lh"><div class="top"><h1 style="font-size:var(--t-pane)">Sessions</h1><a class="btn quiet sm" href="#sessions?dashboard">Dashboard</a></div>
 <input class="in" type="search" placeholder="Search names and first messages" aria-label="Search sessions"><div id="s-filter"></div></div><div class="ls"></div></div><div class="pane"></div></div>`;
 const PANE = `<div class="in-pane"><div id="s-back"></div><div class="ph"><div><div id="s-name"></div><p id="s-sub"></p></div><div class="acts" id="s-acts"></div></div>
 <div id="s-facts"></div><div id="s-talk"></div><div id="s-more"></div></div>`;

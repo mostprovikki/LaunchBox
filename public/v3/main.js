@@ -4,6 +4,7 @@ import { registerRoute, startRouter, captureTokenFromHash, onRoute } from './rou
 import { PAGES, mountChrome, offReason, onSearch, setRoute } from './chrome.js';
 import { openPalette } from './palette.js';
 import { disableMutatingControls, mountTip, setDisabledReason } from './ui.js';
+import dashboard from './pages/dashboard.js';
 import jobs from './pages/jobs.js';
 import projects from './pages/projects.js';
 import runs from './pages/runs.js';
@@ -11,7 +12,10 @@ import sessions from './pages/sessions.js';
 import settings from './pages/settings.js';
 import today from './pages/today.js';
 
-const HANDLERS = { today, runs, jobs, projects, sessions, settings };
+const HANDLERS = {
+  today, runs, jobs, projects, settings,
+  sessions: (at, host) => (at.query.has('dashboard') ? dashboard(host) : sessions(at, host)),
+};
 for (const [key] of PAGES) registerRoute(key, HANDLERS[key]);
 
 // While LaunchBox does not answer, everything marked data-mutating is off and says

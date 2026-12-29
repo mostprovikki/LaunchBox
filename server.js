@@ -1,3 +1,4 @@
+import { createDashboard, DASHBOARD_FILE, DASHBOARD_PORT_OFFSET } from './lib/dashboard.js';
 import express from 'express';
 import { execFile } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
@@ -414,6 +415,7 @@ export function createApp({
   clock = () => Date.now(),
   // start.mjs passes the approved copy, so a page changed on disk is not live (lib/live-check.js).
   publicDir = join(ROOT, 'public'),
+  dashboard = null,
 }) {
   const app = express();
 
@@ -1420,6 +1422,12 @@ export function createApp({
       ...sessions.list({ all: req.query.all === '1' || req.query.all === 'true' }),
       root: resolvePath(sessions.root()),
     });
+  });
+
+  // The separate sessions dashboard, for a frame (lib/dashboard.js). POST: the first one starts it.
+  app.post('/api/sessions-dashboard', async (req, res) => {
+    if (!dashboard) return res.status(503).json({ error: 'the sessions dashboard is not available' });
+    try { res.json(await dashboard.open()); } catch (err) { res.status(err.status ?? 500).json({ error: err.message, code: err.code }); }
   });
 
   app.get('/api/sessions/:id', (req, res) => {
@@ -2978,7 +2986,7 @@ export function createApp({
   return app;
 }
 
-export async function main({ publicDir } = {}) {
+export async function main({ publicDir, dashboardFile = join(ROOT, DASHBOARD_FILE) } = {}) {
   const nodeProblem = nodeVersionProblem();
   if (nodeProblem) { console.error(nodeProblem); process.exit(1); }
   const blocked = legacyInstallBlocks({ legacy: legacyDataDir(), current: dataDir(), explicit: explicitDataDir() });
@@ -3155,7 +3163,11 @@ export async function main({ publicDir } = {}) {
   // declared after, and moving the use above the declaration cost a TDZ
   // ReferenceError that stopped the daemon booting at all — caught by running it.
   const port = Number(env('PORT')) || PORT_BASE;
-  const app = createApp({ db, runner, scheduler, extensions, awake, usage, budget, pause, projects, beads, branches, burst, sessions, approval, originPort: port, publicDir });
+  const dashboard = createDashboard({
+    file: dashboardFile, root: sessions.root(), socket: join(dataDir(), 'sessions-dashboard.sock'),
+    port: port + DASHBOARD_PORT_OFFSET, appPort: port,
+  });
+  const app = createApp({ db, runner, scheduler, extensions, awake, usage, budget, pause, projects, beads, branches, burst, sessions, approval, originPort: port, publicDir, dashboard });
   // Deliberately no callback arg here: Express's app.listen(port, host, cb) wraps
   // cb with once() and registers it via BOTH server.once('error', done) and
   // server.listen(..., done) — so on EADDRINUSE the "success" callback fires
