@@ -105,6 +105,11 @@ background service has no terminal to ask in: it waits, and you approve with
 
 **Two UIs for now.** The page at `/` is v3. The one before it is still at `/v2`, for a while.
 
+**Who uses the Mac** (`lib/mac-load.js`, the Mac page) measures every ten seconds which session takes the
+CPU: a herdr tab, a Claude session outside herdr, or a run. An agent says why, and *Ask to slow down* sends
+one fixed message to a heavy session in a herdr tab. No agent leaves a note yet: the way in is the MCP door
+(claude-scheduler-a4v.5).
+
 **The sessions dashboard** (`lib/dashboard.js`, Sessions → Dashboard) is a separate program,
 [claude-sessions-dashboard](https://github.com/wannabemrrobot/claude-sessions-dashboard): clone it
 into this folder to have it. LaunchBox starts it when you first open it, on `LB_PORT` + 3. Only a

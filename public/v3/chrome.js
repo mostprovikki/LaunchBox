@@ -7,14 +7,14 @@ import { $, btn, esc, hm, ic, mid, minuteOfDay, plural, put, say } from './ui.js
 
 export const PAGES = [
   ['today', 'Today'], ['runs', 'Runs'], ['jobs', 'Jobs'],
-  ['projects', 'Projects'], ['sessions', 'Sessions'], ['settings', 'Settings'],
+  ['projects', 'Projects'], ['sessions', 'Sessions'], ['mac', 'Mac'], ['settings', 'Settings'],
 ];
 
 const POLL_MS = 15_000;
 
 // The last answer of each read. null means never read, and is drawn as nothing:
 // a count of 0 or a budget of 0% would be a claim.
-const seen = { needs: null, overview: null, pause: null, guards: null, at: null };
+const seen = { needs: null, overview: null, pause: null, guards: null, mac: null, at: null };
 let route = 'today';
 let menuAt = null; // when the pause menu was opened, or null
 let search = null;
@@ -89,9 +89,10 @@ function side() {
   const other = isDark() ? 'light' : 'dark';
   const links = PAGES.map(([key, label]) => {
     const count = key === 'today' && n ? `<span class="n hot">${n}</span>`
-      : key === 'runs' && live() ? `<span class="n">${live()}</span>` : '';
+      : key === 'runs' && live() ? `<span class="n">${live()}</span>`
+        : key === 'mac' && seen.mac?.busy ? '<span class="n">busy</span>' : '';
     return `<a href="#${key}"${route === key ? ' aria-current="page"' : ''}`
-      + ` aria-label="${label}${key === 'today' && n ? `, ${n} need you` : ''}">${ic(key)}<span class="t">${label}</span>${count}</a>`;
+      + ` aria-label="${label}${key === 'today' && n ? `, ${n} need you` : key === 'mac' && seen.mac?.busy ? ', busy' : ''}">${ic(key)}<span class="t">${label}</span>${count}</a>`;
   });
   return `<div class="brand"><i></i><span class="t">LaunchBox</span></div>
 <button type="button" class="find" data-act="search" aria-label="Search or do">${ic('find')}<span class="t">Search or do</span><kbd>⌘K</kbd></button>
@@ -167,17 +168,19 @@ export function draw() {
 }
 
 async function poll() {
-  const [today, overview, pause, guards] = await Promise.allSettled([
+  const [today, overview, pause, guards, mac] = await Promise.allSettled([
     api('GET', '/api/v2/today'),
     api('GET', '/api/v2/overview'),
     api('GET', '/api/pause'),
     api('GET', '/api/v2/guards'),
+    api('GET', '/api/v2/mac'),
   ]);
   // A read that failed keeps its last answer: the banner says so when all of them fail.
   if (today.status === 'fulfilled') { const n = today.value?.needs?.count; seen.needs = Number.isFinite(n) ? n : null; }
   if (overview.status === 'fulfilled') seen.overview = overview.value;
   if (pause.status === 'fulfilled') seen.pause = pause.value;
   if (guards.status === 'fulfilled') seen.guards = guards.value;
+  seen.mac = mac.status === 'fulfilled' ? mac.value : null; // an old "busy" would be a claim
   if ([today, overview, pause, guards].some((r) => r.status === 'fulfilled')) seen.at = Date.now();
   draw();
 }

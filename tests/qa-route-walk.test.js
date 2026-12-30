@@ -290,7 +290,7 @@ test('an overflow finding names the elements sticking out, so the fix knows wher
 
 test('the v3 walk covers every page, and every page that can have something open', () => {
   const pages = [...read('public/v3/chrome.js').matchAll(/\['(\w+)', '[A-Z]\w+'\]/g)].map((m) => m[1]);
-  assert.equal(pages.length, 6, 'the pages were read from PAGES');
+  assert.equal(pages.length, 7, 'the pages were read from PAGES');
   const pageOf = (r) => /^#(\w+)/.exec(r.hash)[1];
   assert.deepEqual([...new Set(V3_ROUTES.map(pageOf))].sort(), [...pages].sort());
   // A page that takes an id draws a second page beside its list: that one needs a walk too.

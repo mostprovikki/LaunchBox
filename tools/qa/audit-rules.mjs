@@ -217,6 +217,7 @@ export const V3_ROUTES = Object.freeze([
   { name: 'graph', hash: '#projects/:projectId?show=graph', from: '#today' },
   { name: 'sessions', hash: '#sessions', from: '#today' },
   { name: 'session', hash: '#sessions/:sessionId', from: '#today' },
+  { name: 'mac', hash: '#mac', from: '#today' },
   { name: 'settings', hash: '#settings', from: '#today' },
 ]);
 

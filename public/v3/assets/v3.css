@@ -154,6 +154,9 @@ details.fold{margin-top:14px;padding:0 16px}details.fold>summary{cursor:pointer;
 input[type=range]{appearance:none;width:170px;height:20px;background:none;margin:0;cursor:pointer}input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:linear-gradient(var(--info),var(--info)) 0/var(--v,50%) 100% no-repeat,var(--line-strong)}input[type=range]::-webkit-slider-thumb{appearance:none;width:16px;height:16px;margin-top:-6px;border-radius:50%;background:#fff;border:1px solid var(--control);box-shadow:0 1px 3px rgba(0,0,0,.25)}input[type=range]::-moz-range-track{height:4px;border-radius:2px;background:var(--line-strong)}input[type=range]::-moz-range-progress{height:4px;border-radius:2px;background:var(--info)}
 .none{display:grid;place-content:center;justify-items:center;height:100%;min-height:180px;text-align:center;color:var(--ink-2);padding:30px}.none b{color:var(--ink);font:600 17px var(--disp)}.none .btn{margin-top:14px}
 
+/* Mac: who uses it */
+.use{display:grid;grid-template-columns:minmax(0,1fr) 120px 74px;gap:4px 16px;align-items:center;padding:13px 18px}.use+.use{border-top:1px solid var(--line-2)}.use b{font-weight:500}.use small{display:block;color:var(--ink-2);font-size:var(--t-meta)}.use p{margin-top:5px;overflow-wrap:anywhere}.use>.mono{text-align:right}.use .do{grid-column:1/-1;margin-top:6px}
+
 /* layers */
 .scrim{position:fixed;inset:0;background:var(--scrim);display:grid;justify-items:center;align-items:start;padding:12vh 20px 20px;z-index:50;overflow:auto}
 .dlg{width:100%;max-width:540px;background:var(--surface);border-radius:18px;box-shadow:var(--float);overflow:hidden}.dlg .b{padding:24px 26px}.dlg .ft{display:flex;gap:8px;justify-content:flex-end;padding:14px 26px;border-top:1px solid var(--line-2);background:var(--surface-2)}.dlg h2{font-size:24px}

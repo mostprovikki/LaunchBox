@@ -91,7 +91,8 @@ usage- and budget-awareness. `server.js` is the HTTP/UI surface; `lib/` holds th
 `usage.js` + `budget.js` (account headroom), `pause.js` (pause modes), `projects.js` +
 `beads.js` (polling other repos' beads graphs), `burst.js` (budget bursts over ready
 beads), `worktree.js` (per-bead isolation), `extensions/claude/sessions.js` (reading `~/.claude/projects`
-transcripts), `token.js` + `approval.js` (local API auth and Touch ID gating).
+transcripts), `token.js` + `approval.js` (local API auth and Touch ID gating),
+`mac-load.js` (who uses the CPU).
 
 ## Conventions & Patterns
 

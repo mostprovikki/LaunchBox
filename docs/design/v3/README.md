@@ -39,6 +39,7 @@ column; the detail has a back link.
 | Jobs | `#jobs`, `#jobs/<id>`, `#jobs/new` | `/api/jobs`, `/api/schedule/preview`, `/api/jobs/tokens` |
 | Projects | `#projects`, `#projects/<id>` | `/api/projects`, `/:id/ready`, `/api/v2/projects/:id/{hold,triage,graph}` |
 | Sessions | `#sessions`, `#sessions/<id>` | `/api/sessions` and its children |
+| Mac | `#mac` | `/api/v2/mac` and its children |
 | Settings | `#settings` | `/api/settings`, `/api/usage`, `/api/usage/history`, `/api/awake`, cleanup, uninstall |
 
 Old addresses keep working: `#review/<id>` opens Today, `#project/<id>` opens Projects,

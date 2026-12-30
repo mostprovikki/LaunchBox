@@ -32,7 +32,8 @@ when unattended work lands safely, so reviewing what came back is the payoff.
 | 5 | I plan today | see headroom and overnight spend | decide whether to burst | zero clicks | Today |
 
 Jobs of other modes:
-- Glance check: jobs 1 and 5 (Today, zero clicks).
+- Glance check: jobs 1 and 5 (Today, zero clicks). The Mac is slow: see which session uses it and why, and
+  ask it to slow down (Mac, one click; the side bar says *busy*; added 2026-12-30, bead b81).
 - Planning: activate a project, burst a project's ready beads. Burst is one click from both the
   Projects list row and the Project page. Activation stays on the Project page.
   See which cron job eats headroom, to retune it: token totals (last 7 days) as meta text on
@@ -53,6 +54,7 @@ Jobs of other modes:
 | Jobs | Admin | create/edit a cron job | side bar | Runs |
 | Projects | Browser → Workbench | ready beads, burst, activate/pause, hold, graph | side bar | Runs |
 | Sessions | Browser | find and resume a past session | side bar | Dashboard (a frame) |
+| Mac | Monitor | who uses the Mac now, and why; ask a heavy session to slow down | side bar | — |
 | Settings | Admin | budgets, pause, limits, usage history | side bar | — |
 | Dialogs: burst, week, add a project | Guided flow | plan a budget burst | Projects, Jobs, search box | the page it opened from |
 | Search box | Search | go to a page, or do a thing by name | every page | — |
@@ -72,9 +74,9 @@ Overview, Inbox and Review are Today; its Project and Graph are in Projects. Old
 | Tier | Rule | Contents |
 |---|---|---|
 | Zero clicks | the page is the answer | Today: the headline, the two cards, the budget dial, what runs now, the rows that need you |
-| One click | visible at rest, or in the one open row | merge/discard (then Touch ID; discard takes two taps); answer, run again, log or hold on a handed-back row; burst on a project |
+| One click | visible at rest, or in the one open row | who uses the Mac, and *Ask to slow down* on a heavy session; merge/discard (then Touch ID; discard takes two taps); answer, run again, log or hold on a handed-back row; burst on a project |
 | Two clicks | behind a selection or dialog | see changes; hold or triage on a project; the sessions dashboard |
-| Side bar / search | everything else | Runs, Jobs, Projects, Sessions, Settings, usage history |
+| Side bar / search | everything else | Runs, Jobs, Projects, Sessions, Mac, Settings, usage history |
 
 ## 5. Density and action stance
 
@@ -86,6 +88,8 @@ Overview, Inbox and Review are Today; its Project and Graph are in Projects. Old
 - **Runs, Jobs, Projects, Sessions:** a list and one open item. One primary action per item;
   the rest is quiet or in its menu. Counts only where they filter.
 - **Project:** *Burst* primary, one state control (activate/pause), a held project says so in a strip.
+- **Mac:** a list, heaviest first, and no action at rest: *Ask to slow down* stands only on a session that has
+  been heavy for a minute. A session that uses almost nothing is only counted.
 - **Admin surfaces:** one Save per section; destructive edits confirm.
 - What each row offers, in every state: `docs/design/v3/README.md`, section 2. The v2 density rules are in
   git (`git log -p -- docs/design/launchbox.md`).
@@ -104,6 +108,8 @@ Overview, Inbox and Review are Today; its Project and Graph are in Projects. Old
 | activate | the owner's click that lets a project run unattended | enable, approve |
 | triage | LaunchBox's judgement of a finished branch: ten fixed rules, then a reviewer's vote | approval, code review |
 | vote | the reviewer's answer: auto, quick or full | verdict (that word is the gates note's), approval |
+| heavy | a session that has used 15% of the Mac or more for a minute | hot, noisy |
+| note | what an agent says about its heavy work: what, and until when | notice, status, alert |
 | shadow | triage is on but only records votes; nothing merges | dry run, preview |
 
 **Bead ids:** where the project is already on screen, show the short id (`85ht.1`, not
@@ -183,3 +189,4 @@ v2 mockups (Option 2 chosen in each): `docs/design/mockups/inbox-flavours.html`,
 | 2026-12-29 | The limits bar loses its *Approve* button and says to restart LaunchBox in its terminal. A branch that changes LaunchBox's own pages or code is *Look closer*, never *Ready to merge*, with the reason first | owner, on claude-scheduler-wuu: a changed page could mislead, so approval needs reading, a typed sentence and Touch ID | gate: `job:` serves job 1; `surface:` app bar slot and a Today row, no new element; `screen:` removes one button, adds one reason line; approval moves out of the page because a changed page cannot vouch for itself |
 | 2026-12-29 | Sessions: one quiet link *Dashboard* in the list head opens the separate Claude sessions dashboard in a frame. No side bar entry | owner: search every past prompt and resume from LaunchBox; in a remote corner, as a frame, with its own look | gate: `job:` find and resume a past session (demoted, weekly); `reach:` two clicks; `screen:` +1 link; not a second search of the same thing: the list looks at names and first messages, the dashboard at every prompt |
 | 2026-12-30 | **v3 is the page at `/`.** §1 (reach), §2, §3, §4, §5 and §9 describe v3. v2 stays at `/v2`, frozen, until the owner says it can go (about 2027-01-06) | owner, after using v3: "It's good" | one UI to keep good; v2 is the way back for now, and git after that |
+| 2026-12-30 | **New page Mac**, seventh in the side bar: each session with its share of the CPU, memory and main program; the note its agent left; *heavy for 12 min*; *Ask to slow down*. The side bar says *busy* only while the Mac is | owner, with up to 13 sessions open: one place to see who takes the CPU (bead b81) | gate: `job:` new glance job (owner); `surface:` Mac / Monitor, 0 actions at rest; `reach:` one click, and zero to know that it is busy; `screen:` +1 page, +1 link; `rule:` leans on §5 (an action only where there is something to do), bends §2 and §4 (a seventh page). Not on Today: Today answers "what needs me", and a slow Mac is not a thing LaunchBox waits for |

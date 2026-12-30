@@ -84,6 +84,7 @@ const usual = () => ({
   overview: { headroom: headroom(), running: { runs: [{ runId: 'r1' }, { runId: 'r2' }] } },
   pause: { mode: 'off', until: null, stopping: [] },
   guards: { ok: true, approvedAt: at(1), changed: [], digest: 'd0' },
+  mac: { ready: true, busy: false, total: 5, load: 2, cores: 10, sessions: [], others: [] },
 });
 
 // One document for the whole file: ../v2/api.js keeps its state per process, and the
@@ -120,7 +121,7 @@ async function open(hash = '', change = {}, theme = null) {
         '/api/sessions': { sessions: [], root: '/x' }, '/api/sessions/s1': { session: null },
         '/api/settings': { usageShow: 'banner', reserveFiveHourPct: 80, reserveWeeklyPct: 95, extensions: {} }, '/api/usage': { windows: {} }, '/api/usage/history': { snapshots: [] }, '/api/awake': { mode: 'off', until: null, active: false } }[path.split('?')[0]];
       if (own) return answer(200, own);
-      const key = { '/api/v2/today': 'today', '/api/v2/overview': 'overview', '/api/pause': 'pause', '/api/v2/guards': 'guards' }[path];
+      const key = { '/api/v2/today': 'today', '/api/v2/overview': 'overview', '/api/pause': 'pause', '/api/v2/guards': 'guards', '/api/v2/mac': 'mac' }[path];
       assert.ok(key, `the frame asked for ${path}`);
       return world[key] == null ? answer(500, { error: 'no answer' }) : answer(200, world[key]);
     };
@@ -159,9 +160,9 @@ test('a cold address with the key: it is stored, removed, and sent with the firs
   assert.deepEqual([...new Set(world.keys)], [`Bearer ${TOKEN}`]);
 });
 
-test('the side bar: six pages, the count that needs you, what runs, search', async () => {
+test('the side bar: seven pages, the count that needs you, what runs, search', async () => {
   await open();
-  assert.deepEqual($$('#side .nav a').map((a) => a.querySelector('.t').textContent), ['Today', 'Runs', 'Jobs', 'Projects', 'Sessions', 'Settings']);
+  assert.deepEqual($$('#side .nav a').map((a) => a.querySelector('.t').textContent), ['Today', 'Runs', 'Jobs', 'Projects', 'Sessions', 'Mac', 'Settings']);
   assert.equal($('#side .n.hot').textContent, '3');
   assert.equal($('#side a[href="#today"]').getAttribute('aria-label'), 'Today, 3 need you');
   assert.equal($('#side a[href="#runs"] .n').textContent, '2');
@@ -172,6 +173,18 @@ test('the side bar: six pages, the count that needs you, what runs, search', asy
   world.today = { needs: { count: 0, items: [] } };
   await poll();
   assert.equal($('#side .n.hot'), null, 'no 0');
+});
+
+test('the side bar says when the Mac is busy, and only while it is known', async () => {
+  const mark = () => $('#side a[href="#mac"]').getAttribute('aria-label') + ($('#side a[href="#mac"] .n')?.textContent ?? '');
+  await open();
+  assert.equal(mark(), 'Mac');
+  world.mac = { ...world.mac, busy: true };
+  await poll();
+  assert.equal(mark(), 'Mac, busybusy');
+  world.mac = null; // the read fails
+  await poll();
+  assert.equal(mark(), 'Mac');
 });
 
 test('a poll changes the side bar in place: the same controls, new numbers, and the focus stays', async () => {
@@ -191,7 +204,7 @@ test('a poll changes the side bar in place: the same controls, new numbers, and 
   assert.equal($('.state-btn'), before.state);
   assert.equal($('#side .find'), before.find);
   assert.equal(document.activeElement, before.links[1]);
-  assert.equal($$('#side .nav a').length, 6);
+  assert.equal($$('#side .nav a').length, 7);
   // A part that goes away does not leave its neighbour's words behind.
   await go('#today');
   assert.equal($('#side .bud'), null);

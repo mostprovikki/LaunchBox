@@ -10,6 +10,7 @@ const ICONS = {
   jobs: '<circle cx="8" cy="8" r="5.500"/><path d="M8 5v3l2 1.500"/>',
   projects: '<path d="M2.500 4.500h4l1.500 1.500h5.500v6.500h-11z"/>',
   sessions: '<path d="M3 3.500h10v7H7L4.500 13v-2.500H3z"/>',
+  mac: '<path d="M2.500 9.500h2.500l1.500-5 3 8 1.500-3h2.500"/>',
   settings: '<path d="M3 5h6M12 5h1M3 11h1M7 11h6"/><circle cx="10.500" cy="5" r="1.500"/><circle cx="5.500" cy="11" r="1.500"/>',
   find: '<circle cx="7" cy="7" r="4"/><path d="m10 10 3 3"/>',
   chev: '<path d="m6 4 4 4-4 4"/>',
