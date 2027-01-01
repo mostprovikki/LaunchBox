@@ -110,6 +110,10 @@ CPU: a herdr tab, a Claude session outside herdr, or a run. An agent says why, a
 one fixed message to a heavy session in a herdr tab. No agent leaves a note yet: the way in is the MCP door
 (claude-scheduler-a4v.5).
 
+**For agents** (`bin/launchbox-mcp.mjs`, `mcp/`): an MCP server over stdio that Claude Code and Antigravity start
+in their own tab. Each file in `mcp/tools/` is one tool; `mcp/server.mjs` says at its top how to add one. So far there
+is `whoami`. LaunchBox finds the calling session from its processes, so a tool never takes a session name.
+
 **The sessions dashboard** (`lib/dashboard.js`, Sessions → Dashboard) is a separate program,
 [claude-sessions-dashboard](https://github.com/wannabemrrobot/claude-sessions-dashboard): clone it
 into this folder to have it. LaunchBox starts it when you first open it, on `LB_PORT` + 3. Only a

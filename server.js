@@ -1445,6 +1445,7 @@ export function createApp({
     try { res.json(await work(req.body ?? {})); } catch (err) { res.status(err.status ?? 500).json({ error: err.message }); }
   };
   app.get('/api/v2/mac', macRoute(() => mac.snapshot()));
+  app.post('/api/v2/mac/who', macRoute((body) => mac.who(body))); // mcp/tools/whoami.mjs
   app.put('/api/v2/mac/note', macRoute((body) => mac.addNote(body)));
   app.delete('/api/v2/mac/note', macRoute((body) => mac.endNote(body)));
   app.post('/api/v2/mac/ask', macRoute((body) => mac.ask(body)));
