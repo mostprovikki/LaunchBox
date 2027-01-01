@@ -111,8 +111,10 @@ one fixed message to a heavy session in a herdr tab. No agent leaves a note yet:
 (claude-scheduler-a4v.5).
 
 **For agents** (`bin/launchbox-mcp.mjs`, `mcp/`): an MCP server over stdio that Claude Code and Antigravity start
-in their own tab. Each file in `mcp/tools/` is one tool; `mcp/server.mjs` says at its top how to add one. So far there
-is `whoami`. LaunchBox finds the calling session from its processes, so a tool never takes a session name.
+in their own tab. Each file in `mcp/tools/` is one tool; `mcp/server.mjs` says at its top how to add one. `whoami`
+names the calling tab; `bead_ready`, `bead_claim` and `bead_release` take and hand back a task under a name of the
+agent's own (`claude:Editor@wG:p8`, `lib/agent-beads.js`), so that two agents cannot hold the same one. LaunchBox finds
+the calling session from its processes, so a tool never takes a session name.
 
 **The sessions dashboard** (`lib/dashboard.js`, Sessions → Dashboard) is a separate program,
 [claude-sessions-dashboard](https://github.com/wannabemrrobot/claude-sessions-dashboard): clone it

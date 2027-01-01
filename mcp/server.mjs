@@ -20,7 +20,7 @@ import { dataDir, defaultPort, env } from '../lib/paths.js';
 import { readToken } from '../lib/token.js';
 
 const VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
-const ANSWER_MS = 20_000;
+const ANSWER_MS = 45_000; // bd may take 15 s for each of its steps
 const TYPES = {
   string: [(v) => typeof v === 'string', 'text'],
   integer: [Number.isInteger, 'a whole number'],
@@ -105,7 +105,7 @@ function port() {
 }
 
 /** Ask the LaunchBox API. The key is read each time, so a new one needs no restart of the agent. */
-async function callLaunchBox(method, path, body) {
+export async function callLaunchBox(method, path, body) {
   const key = readToken();
   if (!key) throw new ToolError('LaunchBox has no key on this Mac yet. Start LaunchBox once.');
   let res;
@@ -116,7 +116,10 @@ async function callLaunchBox(method, path, body) {
       headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: body && JSON.stringify(body),
     });
     answer = await res.json().catch(() => ({}));
-  } catch { throw new ToolError('LaunchBox does not answer. It may not be running. Go on with your work without it.'); }
+  } catch (err) {
+    if (err.name === 'TimeoutError') throw new ToolError('LaunchBox took too long to answer, so it is not known if this was done. Look before you repeat it.');
+    throw new ToolError('LaunchBox does not answer. It may not be running. Go on with your work without it.');
+  }
   if (!res.ok) throw new ToolError(String(answer.error ?? `LaunchBox said ${res.status}`).replaceAll(key, '[key]'));
   return answer;
 }

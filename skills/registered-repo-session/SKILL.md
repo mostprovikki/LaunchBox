@@ -38,13 +38,18 @@ more than zero, ask **now or later?** once. Later: `bd update <id> --defer <date
 
 ## 3. Claim is the lock
 
-Before editing anything for a bead: `bd update <id> --claim`. If it fails with `already claimed
-by launchbox`, stop: that bead is running in a worktree right now. Say so and pick
-another. Never force a claim, never edit that bead's files on main meanwhile.
+Before editing anything for a bead, claim it **under a name of your own**. All sessions sign with the
+owner's git name, and bd lets one name claim twice, so a plain `--claim` does not stop a second agent.
+- With the LaunchBox MCP: `bead_claim`, and `bead_release` to hand it back.
+- Without it: `BEADS_ACTOR="claude@$HERDR_PANE_ID" bd update <id> --claim` (`agy@...` in Antigravity).
+  Outside herdr: any name that no other session uses, the same one for the whole session.
+
+If it is refused, somebody has it: say who, and pick another. `launchbox` means that it is running in a
+worktree right now. Never force a claim, never edit that bead's files on main meanwhile.
 
 Beads you claim leave `bd ready`, so the scheduler will not take them. When you stop working on
-one without finishing, hand it back: `bd update <id> --status open --assignee ""` and
-`--append-notes` with where you stopped.
+one without finishing, write where you stopped (`--append-notes`) and hand it back: `bead_release`, or
+`bd update <id> --status open --assignee ""`, only for a bead that you hold.
 
 ## 4. Land and release
 

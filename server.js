@@ -34,6 +34,7 @@ import {
 import { createBudgetPolicy, ASSUMED_COST_PCT, MIN_SAMPLES } from './lib/budget.js';
 import { createBurst, BURST_DEFAULTS } from './lib/burst.js';
 import { createBeads } from './lib/beads.js';
+import { createAgentBeads } from './lib/agent-beads.js';
 import { localiseGraphHtml } from './lib/beads-graph.js';
 import { createWorktrees } from './lib/worktree.js';
 import { fitOf, isOneLabel, isSchedulerActor } from './lib/beads.js';
@@ -1446,6 +1447,14 @@ export function createApp({
   };
   app.get('/api/v2/mac', macRoute(() => mac.snapshot()));
   app.post('/api/v2/mac/who', macRoute((body) => mac.who(body))); // mcp/tools/whoami.mjs
+
+  // Beads for agents (lib/agent-beads.js, mcp/tools/bead-*.mjs). The token is enough, as for the
+  // notes: a claim starts nothing, and what it takes out of the queue only its holder puts back.
+  const agentBeads = beads && mac ? createAgentBeads({ db, beads, mac }) : null;
+  for (const what of ['ready', 'claim', 'release']) app.post(`/api/v2/agent-beads/${what}`, macRoute((body) => {
+    if (!agentBeads) throw Object.assign(new Error('the task lists are not available here'), { status: 503 });
+    return agentBeads[what](body);
+  }));
   app.put('/api/v2/mac/note', macRoute((body) => mac.addNote(body)));
   app.delete('/api/v2/mac/note', macRoute((body) => mac.endNote(body)));
   app.post('/api/v2/mac/ask', macRoute((body) => mac.ask(body)));
