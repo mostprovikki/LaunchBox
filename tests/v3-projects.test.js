@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { JSDOM } from 'jsdom';
+import { settle } from './helpers.js';
 
 const PAGE = '<!doctype html><html data-theme="light"><body><main id="main"><div id="page"></div></main><div id="toast"></div></body></html>';
 const dom = new JSDOM(PAGE, { url: 'http://127.0.0.1:43410/v3', pretendToBeVisual: true });
@@ -14,7 +15,6 @@ for (const k of ['document', 'location', 'history', 'localStorage', 'MutationObs
 window.confirm = () => { throw new Error('the page must not call confirm()'); };
 const real = { fetch: globalThis.fetch, setInterval: globalThis.setInterval, clearInterval: globalThis.clearInterval };
 
-const settle = (ms = 10) => new Promise((r) => setTimeout(r, ms));
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
 const text = (n) => n.textContent.replace(/\s+/g, ' ').trim();

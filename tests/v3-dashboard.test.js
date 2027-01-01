@@ -2,8 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
+import { settle } from './helpers.js';
 
-const settle = () => new Promise((r) => { setTimeout(r, 10); });
 async function open(answer, url = 'http://127.0.0.1:43410/v3') {
   const dom = new JSDOM('<!doctype html><html data-theme="dark"><body><div id="page"></div></body></html>', { url });
   globalThis.window = dom.window;

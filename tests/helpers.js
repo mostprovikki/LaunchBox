@@ -99,6 +99,16 @@ export function fakeSpawn() {
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/**
+ * Wait until a jsdom page has done what it was asked to: `ms`, then a few more turns. One wait alone
+ * is not enough on a busy Mac: an address change is two timers in a row in jsdom, and when nothing ran
+ * for a while, a wait that started before the second one also ends before it (claude-scheduler-cvk).
+ */
+export async function settle(ms = 10) {
+  await sleep(ms);
+  for (let turn = 0; turn < 5; turn++) await sleep(0);
+}
+
 // Polls `cond` until it's truthy or `timeoutMs` elapses (checked every `intervalMs`).
 // Use this instead of a fixed sleep to assert a positive fire happened — a loaded
 // machine gets more time to catch up rather than a flaky miss at a fixed deadline.

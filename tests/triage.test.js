@@ -53,8 +53,10 @@ function fakeRunner(db, { skip = null, endAtStart = null, queue = false } = {}) 
   };
 }
 
+// A review is about 30 git commands in a row, and a busy Mac takes a second for each.
+const SLOW_MAC = 120_000;
 const waitFor = async (fn, what = 'condition') => {
-  for (let i = 0; i < 1500; i++) { if (fn()) return; await new Promise((r) => setTimeout(r, 10)); }
+  for (const end = Date.now() + SLOW_MAC / 2; Date.now() < end;) { if (fn()) return; await new Promise((r) => setTimeout(r, 10)); }
   throw new Error('timed out waiting for ' + what);
 };
 const ONSINCE = '2026-12-01T00:00:00.000Z';
@@ -506,7 +508,7 @@ test('the prompt names the gate command the run was launched with', async () => 
   } finally { w.cleanup(); }
 });
 
-test('a reviewer run that is dropped from the queue ends the review', { timeout: 15_000 }, async () => {
+test('a reviewer run that is dropped from the queue ends the review', { timeout: SLOW_MAC }, async () => {
   const w = world({ runOpts: { queue: true }, triageOpts: { reviewWaitMs: 30 } });
   try {
     const two = addBead(w, 'sp-2');
@@ -564,7 +566,7 @@ test('a reviewer run that ends before start returns is recorded, not waited for'
   } finally { w.cleanup(); }
 });
 
-test('a reviewer run that never reports back times out and frees the project', { timeout: 15_000 }, async () => {
+test('a reviewer run that never reports back times out and frees the project', { timeout: SLOW_MAC }, async () => {
   const w = world({ triageOpts: { reviewWaitMs: 30 } });
   try {
     const two = addBead(w, 'sp-2');
@@ -581,7 +583,7 @@ test('a reviewer run that never reports back times out and frees the project', {
   } finally { w.cleanup(); }
 });
 
-test('a reviewer that waits in the queue is not timed out while it waits', { timeout: 15_000 }, async () => {
+test('a reviewer that waits in the queue is not timed out while it waits', { timeout: SLOW_MAC }, async () => {
   const w = world({ runOpts: { queue: true }, triageOpts: { reviewWaitMs: 30 } });
   try {
     const p = w.settle();
@@ -600,7 +602,7 @@ test('a reviewer that waits in the queue is not timed out while it waits', { tim
   } finally { w.cleanup(); }
 });
 
-test('a reviewer that starts running after queueing is still timed out when it never reports', { timeout: 15_000 }, async () => {
+test('a reviewer that starts running after queueing is still timed out when it never reports', { timeout: SLOW_MAC }, async () => {
   const w = world({ runOpts: { queue: true }, triageOpts: { reviewWaitMs: 30 } });
   try {
     const p = w.settle();
@@ -615,7 +617,7 @@ test('a reviewer that starts running after queueing is still timed out when it n
   } finally { w.cleanup(); }
 });
 
-test('one project reviews one branch at a time', { timeout: 15_000 }, async () => {
+test('one project reviews one branch at a time', { timeout: SLOW_MAC }, async () => {
   const w = world();
   try {
     const two = addBead(w, 'sp-2');

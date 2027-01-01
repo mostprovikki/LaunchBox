@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { JSDOM } from 'jsdom';
 import { headline, others, pct, rows, size, span, summary } from '../public/v3/pages/mac-logic.js';
+import { settle } from './helpers.js';
 
 const NOW = Date.now();
 const ago = (min) => new Date(NOW - min * 60_000).toISOString();
@@ -61,7 +62,6 @@ test('other programs: the five largest', () => {
 });
 
 // ------------------------------------------------------------------ the page
-const settle = () => new Promise((r) => { setTimeout(r, 10); });
 
 async function open(t, answer) {
   const dom = new JSDOM(readFileSync(join(import.meta.dirname, '..', 'public', 'v3', 'index.html'), 'utf8'), { url: 'http://127.0.0.1:43410/#mac' });

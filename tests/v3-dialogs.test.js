@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { JSDOM } from 'jsdom';
+import { settle } from './helpers.js';
 
 const HTML = readFileSync(join(import.meta.dirname, '..', 'public', 'v3', 'index.html'), 'utf8');
 const dom = new JSDOM(HTML, { url: 'http://127.0.0.1:43410/v3', pretendToBeVisual: true });
@@ -22,7 +23,6 @@ const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
 const text = (n) => n.textContent.replace(/\s+/g, ' ').trim();
 const words = (s) => text($(s));
-const settle = (ms = 15) => new Promise((r) => setTimeout(r, ms));
 const PLAN_WAIT = 340; // the dialogs ask for a plan when nothing changed for 300 ms
 
 // ------------------------------------------------------------ the data

@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { JSDOM } from 'jsdom';
-import { tmpData, extensions, fakeSpawn, waitFor } from './helpers.js';
+import { tmpData, extensions, fakeSpawn, waitFor, settle } from './helpers.js';
 import { ensureDirs } from '../lib/paths.js';
 import { openDb, createJob } from '../lib/db.js';
 import { createRunner } from '../lib/runner.js';
@@ -223,7 +223,6 @@ for (const k of ['document', 'location', 'history', 'localStorage', 'MutationObs
 const real = { fetch: globalThis.fetch, setInterval: globalThis.setInterval, clearInterval: globalThis.clearInterval };
 const timers = new Map();
 
-const settle = (ms = 10) => new Promise((r) => setTimeout(r, ms));
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
 const words = (s) => $(s).textContent.replace(/\s+/g, ' ').trim();

@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { extensions, tmpData } from './helpers.js';
+import { extensions, tmpData, settle } from './helpers.js';
 import { manifest } from '../lib/extensions.js';
 import { previewSchedule, validateJob } from '../lib/validate.js';
 
@@ -14,7 +14,6 @@ for (const k of ['document', 'location', 'history', 'localStorage', 'MutationObs
 window.confirm = () => { throw new Error('the page must not call confirm()'); };
 const real = { fetch: globalThis.fetch, setInterval: globalThis.setInterval, clearInterval: globalThis.clearInterval };
 
-const settle = (ms = 10) => new Promise((r) => setTimeout(r, ms));
 const PREVIEW_MS = 330; // the page waits a moment before it asks for the next starts
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];

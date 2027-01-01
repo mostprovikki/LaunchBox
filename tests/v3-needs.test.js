@@ -5,6 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { diffLines, nextKey, rebaseCommand, refusal, rowOf } from '../public/v3/pages/needs-logic.js';
+import { settle } from './helpers.js';
 
 const PAGE = '<!doctype html><html data-theme="light"><body><aside id="side"></aside><main id="main"><div id="page"></div></main><div id="toast"></div></body></html>';
 const dom = new JSDOM(PAGE, { url: 'http://127.0.0.1:43410/v3', pretendToBeVisual: true });
@@ -15,7 +16,6 @@ Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { cl
 const real = { fetch: globalThis.fetch, setInterval: globalThis.setInterval, clearInterval: globalThis.clearInterval };
 const timers = new Map();
 
-const settle = (ms = 10) => new Promise((r) => setTimeout(r, ms));
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
 const words = (s) => $(s).textContent.replace(/\s+/g, ' ').trim();

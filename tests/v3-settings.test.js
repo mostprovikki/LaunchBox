@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { JSDOM } from 'jsdom';
-import { extensions, fakeSpawn, tmpData } from './helpers.js';
+import { extensions, fakeSpawn, tmpData, settle, waitFor } from './helpers.js';
 import { openDb } from '../lib/db.js';
 import { manifest } from '../lib/extensions.js';
 import { ensureDirs } from '../lib/paths.js';
@@ -22,7 +22,6 @@ for (const k of ['document', 'location', 'history', 'localStorage', 'MutationObs
 window.confirm = () => { throw new Error('the page must not call confirm()'); };
 const real = { fetch: globalThis.fetch, setInterval: globalThis.setInterval, clearInterval: globalThis.clearInterval };
 
-const settle = (ms = 10) => new Promise((r) => setTimeout(r, ms));
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
 const text = (n) => n.textContent.replace(/\s+/g, ' ').trim();
@@ -274,7 +273,7 @@ test('what the server refuses stands at its field, in the units of the field', a
   ]) {
     await fill(key, value);
     await press(act('save'));
-    await settle(60);
+    await waitFor(() => errOf(key)); // a real server answers
     assert.match(errOf(key), says, key);
     assert.equal(field(key).getAttribute('aria-invalid'), 'true');
     assert.equal(document.activeElement, field(key), `${key} has the focus`);

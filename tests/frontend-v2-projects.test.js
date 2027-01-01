@@ -585,7 +585,7 @@ test('jsdom: a busy ready read is reported as busy-not-broken, keeping the last 
   });
   const { default: project } = await import(`../public/v2/pages/project.js?case=busy${Date.now()}`);
   project(new URLSearchParams('id=p1'));
-  await settle(); await settle(); await settle();
+  await waitFor(() => /busy, not broken/.test(document.querySelector('#v2-page').textContent));
 
   const page = document.querySelector('#v2-page');
   assert.match(page.textContent, /busy, not broken/);
