@@ -1,5 +1,5 @@
 // What the Mac page says (pages/mac.js). Pure: an answer of GET /api/v2/mac in, words out.
-import { hm, plural } from '../ui.js';
+import { agentName, hm, mid, plural } from '../ui.js';
 
 const QUIET_PCT = 1; // under this a session is only counted
 export const pct = (n) => (n > 0 && n < 1 ? 'under 1%' : `${Math.round(n)}%`);
@@ -28,7 +28,7 @@ export function summary(m) {
 function noteLine(s, now) {
   if (s.note && !s.note.over) return { kind: 'note', text: `“${s.note.text}” until ${hm(s.note.until)}` };
   if (s.note) return { kind: 'warn', text: `“${s.note.text}” was to end at ${hm(s.note.until)}` };
-  if (s.heavy) return { kind: 'warn', text: `Heavy for ${span(now - Date.parse(s.heavySince))}` };
+  if (s.heavy) return { kind: 'warn', text: `Heavy for ${span(now - Date.parse(s.heavySince))}, and it left no note` };
   return null;
 }
 
@@ -55,4 +55,14 @@ export function rows(m, now) {
 export function others(m) {
   const top = m.others.filter((o) => o.pct >= QUIET_PCT).slice(0, 5);
   return top.map((o) => ({ name: o.name, share: pct(o.pct), width: Math.min(100, o.pct), facts: o.rss ? size(o.rss) : 'Each too short to see whose it was' }));
+}
+
+const TALK_FIRST = 5;
+/** What agents told each other, the newest first: an answer of GET /api/v2/agent-messages. */
+export function talk(messages, now, all) {
+  const shown = all ? messages : messages.slice(0, TALK_FIRST);
+  return {
+    shown: shown.map((m) => ({ from: agentName(m.from), to: agentName(m.to), text: m.text, when: `${mid(m.at, now)}${m.read ? '' : ', not read yet'}` })),
+    more: messages.length - shown.length,
+  };
 }

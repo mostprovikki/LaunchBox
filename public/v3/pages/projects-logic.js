@@ -3,7 +3,7 @@
 // are the mock's (docs/design/v3/mock.js, projects), but where the server does otherwise.
 import { failureToast } from '../../v2/api.js';
 import { agreement } from '../../v2/pages/triage-logic.js';
-import { mid, plural } from '../ui.js';
+import { agentName, mid, plural } from '../ui.js';
 
 // `error` is written by the poller on a project the owner activated, so it is one of these.
 const isOn = (p) => p.state === 'active' || p.state === 'error';
@@ -57,7 +57,7 @@ function givenGroup(p) {
  * server: it is the order of `bd ready`, and that is how the poller takes them.
  * `editable` is false when LaunchBox has no route to give a bead or take it back.
  */
-export function beadGroups({ project, beads = [], handed = [], running = [], editable = true }) {
+export function beadGroups({ project, beads = [], taken: held = [], handed = [], running = [], editable = true, now = new Date() }) {
   const live = new Set(running.map((b) => b.id));
   const back = handed.filter((b) => !live.has(b.id));
   const taken = new Set([...live, ...back.map((b) => b.id)]);
@@ -67,10 +67,13 @@ export function beadGroups({ project, beads = [], handed = [], running = [], edi
   const rows = (list, act) => list.map((b) => ({ id: b.id, title: b.title, why: b.why ?? null, act, runId: b.runId ?? null }));
   const given = rest.filter((b) => b.given)
     .map((b) => ({ ...b, why: b.fit === 'you' ? `It says that it needs you${b.why ? `: ${b.why}` : ''}` : null }));
+  const others = held.filter((b) => !taken.has(b.id))
+    .map((b) => ({ ...b, why: `${agentName(b.holder)}${b.since ? `, since ${mid(b.since, now)}` : ''}` }));
   const [title, note] = givenGroup(project);
   return [
     { key: 'back', title: 'Handed back to you', note: '', max: 6, rows: rows(back, 'answer') },
     { key: 'running', title: 'Running', note: '', max: 6, rows: rows(running, 'watch') },
+    { key: 'taken', title: 'Taken', note: 'a session works on it', max: 6, rows: rows(others, null) },
     { key: 'given', title, note, max: 6, rows: rows(given, editable ? 'take-back' : null) },
     { key: 'good', title: 'Good for LaunchBox', note: 'written so nobody has to be there', max: 6, rows: rows(ready('good'), give) },
     { key: 'unjudged', title: 'Not judged yet', note: 'check that the bead says when it is done', max: 6, rows: rows(ready('unjudged'), give) },

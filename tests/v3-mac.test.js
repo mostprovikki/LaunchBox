@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { JSDOM } from 'jsdom';
-import { headline, others, pct, rows, size, span, summary } from '../public/v3/pages/mac-logic.js';
+import { headline, others, pct, rows, size, span, summary, talk } from '../public/v3/pages/mac-logic.js';
 import { settle } from './helpers.js';
 
 const NOW = Date.now();
@@ -37,7 +37,7 @@ test('the line under a session: its note, a note that is over, heavy without one
   assert.equal(one(heavy({ note: note() })).line.kind, 'note');
   const over = one(heavy({ note: note({ over: true, until: ago(3) }) })).line;
   assert.deepEqual([over.kind, /was to end at/.test(over.text)], ['warn', true]);
-  assert.deepEqual(one(heavy()).line, { kind: 'warn', text: 'Heavy for 12 min' });
+  assert.deepEqual(one(heavy()).line, { kind: 'warn', text: 'Heavy for 12 min, and it left no note' });
 });
 
 test('only a heavy session can be asked, once in five minutes, and only when it can read', () => {
@@ -63,17 +63,17 @@ test('other programs: the five largest', () => {
 
 // ------------------------------------------------------------------ the page
 
-async function open(t, answer) {
+async function open(t, answer, messages = []) {
   const dom = new JSDOM(readFileSync(join(import.meta.dirname, '..', 'public', 'v3', 'index.html'), 'utf8'), { url: 'http://127.0.0.1:43410/#mac' });
   const real = Object.fromEntries(['window', 'document', 'location', 'history', 'localStorage', 'fetch', 'setInterval', 'clearInterval'].map((k) => [k, globalThis[k]]));
   for (const k of ['document', 'location', 'history', 'localStorage']) globalThis[k] = dom.window[k];
   globalThis.window = dom.window;
-  const w = { answer, sent: [], reply: { status: 200, body: { asked: 'Film' } }, timers: new Map() };
+  const w = { answer, messages, sent: [], reply: { status: 200, body: { asked: 'Film' } }, timers: new Map() };
   let id = 0;
   globalThis.setInterval = (fn, ms) => { w.timers.set(++id, [fn, ms]); return id; };
   globalThis.clearInterval = (n) => w.timers.delete(n);
   globalThis.fetch = async (path, init) => {
-    if (init.method === 'GET') { assert.equal(path, '/api/v2/mac'); return { ok: true, status: 200, text: async () => JSON.stringify(w.answer) }; }
+    if (init.method === 'GET') { assert.ok(['/api/v2/mac', '/api/v2/agent-messages'].includes(path), path); return { ok: true, status: 200, text: async () => JSON.stringify(path === '/api/v2/mac' ? w.answer : { messages: w.messages }) }; }
     w.sent.push([init.method, path, JSON.parse(init.body)]);
     return { ok: w.reply.status < 400, status: w.reply.status, text: async () => JSON.stringify(w.reply.body) };
   };
@@ -128,8 +128,42 @@ test('the page follows the numbers', async (t) => {
   w.answer = mac([heavy()]);
   await poll();
   assert.equal(text(host.querySelector('h1')), 'Film uses the most');
-  assert.match(text(host.querySelector('.use')), /Film Cut the film ?mostly ffmpeg, 4\.3 GB ?Heavy for 12 min 30%/);
+  assert.match(text(host.querySelector('.use')), /Film Cut the film ?mostly ffmpeg, 4\.3 GB ?Heavy for 12 min, and it left no note 30%/);
   w.answer = mac([]);
   await poll();
   assert.match(text(host), /No session is open\./);
+});
+
+// ------------------------------------------------ what agents told each other (a4v.5.5)
+
+const msg = (o = {}) => ({ id: 1, from: 'claude:Film@w1:p1', to: 'agy:Spare@w2:p1', text: 'wait for my merge', at: ago(3), read: true, ...o });
+
+test('a message says from whom, to whom, when, and if it was read', () => {
+  const { shown } = talk([msg(), msg({ id: 2, from: 'agy@w2:p1', read: false })], NOW, false);
+  assert.deepEqual([shown[0].from, shown[0].to, shown[0].text], ['Claude in Film', 'Antigravity in Spare', 'wait for my merge']);
+  assert.match(shown[0].when, /^(today|yesterday) \d\d:\d\d$/);
+  assert.match(shown[1].when, /^(today|yesterday) \d\d:\d\d, not read yet$/);
+  assert.equal(shown[1].from, 'Antigravity in tab w2:p1');
+});
+
+test('the page: what an agent wrote is text, never markup', async (t) => {
+  const bad = '<img src=x onerror=alert(1)>';
+  const { host } = await open(t, mac([]), [msg({ text: bad, from: `claude:${bad}@w1:p1` })]);
+  assert.equal(host.querySelectorAll('img').length, 0);
+  assert.equal(text(host.querySelector('#m-talk .use p')), bad);
+});
+
+test('the page: five messages, then all of them; without messages there is no such part', async (t) => {
+  const { w, host, poll } = await open(t, mac([]), Array.from({ length: 8 }, (_, i) => msg({ id: i, text: `n${i}` })));
+  const shown = () => [...host.querySelectorAll('#m-talk .use p')].map(text);
+  assert.deepEqual(shown(), ['n0', 'n1', 'n2', 'n3', 'n4']);
+  assert.equal(text(host.querySelector('#m-talk h3')), 'What agents told each other');
+  const all = host.querySelector('#m-talk button');
+  assert.equal(text(all), 'Show 3 more');
+  all.click(); await settle();
+  assert.equal(shown().length, 8);
+  assert.equal(host.querySelector('#m-talk button'), null);
+  w.messages = []; await poll();
+  assert.equal(host.querySelector('#m-talk'), null);
+  assert.deepEqual(w.sent, [], 'reading sends nothing');
 });

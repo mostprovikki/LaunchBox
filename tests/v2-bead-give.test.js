@@ -26,6 +26,8 @@ const graph = () => new Map([
   { id: 'sp-given', title: 'given', labels: ['x', LABEL], design: 'unattended: yes' },
   { id: 'sp-epic', title: 'an epic', issue_type: 'epic' },
   { id: 'sp-blocked', title: 'blocked', blocked: true },
+  { id: 'sp-held', title: 'held', status: 'in_progress', assignee: 'claude:Editor@wG:p8', started_at: '2027-01-02T10:00:00Z', blocked: true },
+  { id: 'sp-own', title: 'runs here', status: 'in_progress', assignee: 'launchbox', blocked: true },
   { id: 'sp-blocked-given', title: 'blocked', labels: [LABEL], blocked: true },
 ].map((b) => [b.id, b]));
 const row = ({ blocked, ...b }) => bdReadyRow(b);
@@ -47,6 +49,7 @@ async function boot(t, { state = 'active', file = CONFIG, stored = CONFIG, updat
       const rows = [...beadsById.values()].filter((b) => !b.blocked && (!label || b.labels?.includes(label)));
       return { stdout: JSON.stringify(rows.map(row)) };
     },
+    list: ({ args }) => ({ stdout: JSON.stringify([...beadsById.values()].filter((b) => b.status === args.find((a) => a.startsWith('--status='))?.slice(9)).map(row)) }),
     show: ({ args }) => {
       const b = beadsById.get(args[1]);
       return b
@@ -144,6 +147,7 @@ test('ready-all lists every ready bead but epics, given or not', async (t) => {
     { id: 'sp-1', title: 'plain', priority: 1, given: false, fit: 'unjudged', why: null },
     { id: 'sp-given', title: 'given', priority: 2, given: true, fit: 'good', why: null },
   ]);
+  assert.deepEqual(r.body.taken, [{ id: 'sp-held', title: 'held', holder: 'claude:Editor@wG:p8', since: '2027-01-02T10:00:00Z' }], 'not what LaunchBox runs itself');
   assertUntouched(ctx, 'reading');
 });
 

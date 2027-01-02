@@ -154,7 +154,7 @@ test('without herdr the Claude sessions are still measured', async (t) => {
 test('a note belongs to the session of the process that left it, one for each', async (t) => {
   const w = world(t);
   const r = await w.mac.addNote({ pid: 120, text: '  video\n export\u0007 ', minutes: 30 });
-  assert.deepEqual(r, { session: 'Film', until: new Date(w.at + 30 * 60_000).toISOString() });
+  assert.deepEqual(r, { session: 'Film', text: 'video export', until: new Date(w.at + 30 * 60_000).toISOString() });
   await w.mac.addNote({ pid: 160, text: 'nightly tests', minutes: 5 });
   await w.mac.addNote({ pid: 120, text: 'second try', minutes: 10 });
   await w.pass();

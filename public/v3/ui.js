@@ -50,6 +50,13 @@ export function mid(at, now = new Date()) {
   return `${day} ${hm(d)}`;
 }
 
+const AGENTS = { claude: 'Claude', agy: 'Antigravity' };
+/** The name an agent signs with (lib/agent-beads.js), for a person: "Claude in Editor". */
+export function agentName(actor) {
+  const m = /^([^:@]+)(?::([^@]*))?@(\S+)$/.exec(actor ?? '');
+  return m ? `${AGENTS[m[1]] ?? m[1]} in ${m[2] || `tab ${m[3]}`}` : actor || 'Somebody';
+}
+
 export const minuteOfDay = (d = new Date()) => d.getHours() * 60 + d.getMinutes();
 
 /** paint() with the sky of the theme that is on now. */

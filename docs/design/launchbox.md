@@ -34,6 +34,8 @@ when unattended work lands safely, so reviewing what came back is the payoff.
 Jobs of other modes:
 - Glance check: jobs 1 and 5 (Today, zero clicks). The Mac is slow: see which session uses it and why, and
   ask it to slow down (Mac, one click; the side bar says *busy*; added 2026-12-30, bead b81).
+  Agents work side by side: see which one has which bead (Projects, one click) and what they told each
+  other (Mac, one click), without opening their tabs (added 2027-01-02, bead a4v.5.5).
 - Planning: activate a project, burst a project's ready beads. Burst is one click from both the
   Projects list row and the Project page. Activation stays on the Project page.
   See which cron job eats headroom, to retune it: token totals (last 7 days) as meta text on
@@ -52,9 +54,9 @@ Jobs of other modes:
 | Today | Monitor + Workbench | jobs 1, 2, 3, 5 | app open, side bar | Runs (a count, a run), Projects |
 | Runs | Browser → Workbench | job 4: find a run → read why | side bar, Today | the list (back) |
 | Jobs | Admin | create/edit a cron job | side bar | Runs |
-| Projects | Browser → Workbench | ready beads, burst, activate/pause, hold, graph | side bar | Runs |
+| Projects | Browser → Workbench | ready beads, who has taken one, burst, activate/pause, hold, graph | side bar | Runs |
 | Sessions | Browser | find and resume a past session | side bar | Dashboard (a frame) |
-| Mac | Monitor | who uses the Mac now, and why; ask a heavy session to slow down | side bar | — |
+| Mac | Monitor | who uses the Mac now, and why; ask a heavy session to slow down; what agents told each other | side bar | — |
 | Settings | Admin | budgets, pause, limits, usage history | side bar | — |
 | Dialogs: burst, week, add a project | Guided flow | plan a budget burst | Projects, Jobs, search box | the page it opened from |
 | Search box | Search | go to a page, or do a thing by name | every page | — |
@@ -110,6 +112,7 @@ Overview, Inbox and Review are Today; its Project and Graph are in Projects. Old
 | vote | the reviewer's answer: auto, quick or full | verdict (that word is the gates note's), approval |
 | heavy | a session that has used 15% of the Mac or more for a minute | hot, noisy |
 | note | what an agent says about its heavy work: what, and until when | notice, status, alert |
+| taken | a bead that a session works on now, with the name of its agent and tab | claimed, assigned, locked |
 | shadow | triage is on but only records votes; nothing merges | dry run, preview |
 
 **Bead ids:** where the project is already on screen, show the short id (`85ht.1`, not
@@ -190,3 +193,4 @@ v2 mockups (Option 2 chosen in each): `docs/design/mockups/inbox-flavours.html`,
 | 2026-12-29 | Sessions: one quiet link *Dashboard* in the list head opens the separate Claude sessions dashboard in a frame. No side bar entry | owner: search every past prompt and resume from LaunchBox; in a remote corner, as a frame, with its own look | gate: `job:` find and resume a past session (demoted, weekly); `reach:` two clicks; `screen:` +1 link; not a second search of the same thing: the list looks at names and first messages, the dashboard at every prompt |
 | 2026-12-30 | **v3 is the page at `/`.** §1 (reach), §2, §3, §4, §5 and §9 describe v3. v2 stays at `/v2`, frozen, until the owner says it can go (about 2027-01-06) | owner, after using v3: "It's good" | one UI to keep good; v2 is the way back for now, and git after that |
 | 2026-12-30 | **New page Mac**, seventh in the side bar: each session with its share of the CPU, memory and main program; the note its agent left; *heavy for 12 min*; *Ask to slow down*. The side bar says *busy* only while the Mac is | owner, with up to 13 sessions open: one place to see who takes the CPU (bead b81) | gate: `job:` new glance job (owner); `surface:` Mac / Monitor, 0 actions at rest; `reach:` one click, and zero to know that it is busy; `screen:` +1 page, +1 link; `rule:` leans on §5 (an action only where there is something to do), bends §2 and §4 (a seventh page). Not on Today: Today answers "what needs me", and a slow Mac is not a thing LaunchBox waits for |
+| 2027-01-02 | Projects: a group *Taken*, each bead with the agent and tab that has it. Mac: *What agents told each other* at the foot, newest five first. Both are read only, and are there only when there is something to show | owner asked for it in bead a4v.5.5; the place is the agent's proposal | gate: `job:` new glance job; `surface:` Projects / Workbench, Mac / Monitor, 0 actions; `reach:` one click; `screen:` 0 at rest; `rule:` leans on §5 and §7 (the page does not edit beads). Not on Today: neither needs the owner |

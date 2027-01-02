@@ -113,8 +113,19 @@ one fixed message to a heavy session in a herdr tab. No agent leaves a note yet:
 **For agents** (`bin/launchbox-mcp.mjs`, `mcp/`): an MCP server over stdio that Claude Code and Antigravity start
 in their own tab. Each file in `mcp/tools/` is one tool; `mcp/server.mjs` says at its top how to add one. `whoami`
 names the calling tab; `bead_ready`, `bead_claim` and `bead_release` take and hand back a task under a name of the
-agent's own (`claude:Editor@wG:p8`, `lib/agent-beads.js`), so that two agents cannot hold the same one. LaunchBox finds
-the calling session from its processes, so a tool never takes a session name.
+agent's own (`claude:Editor@wG:p8`, `lib/agent-beads.js`), so that two agents cannot hold the same one.
+`mac_status`, `mac_note` and `mac_note_done` say who uses the CPU and why (the Mac page). `agents_list`,
+`message_send` and `messages_read` carry messages between agents: LaunchBox types only one fixed line into a tab, and
+hands a message over marked as another agent's words (`lib/agent-messages.js`). You see them on the Mac page, and who
+has taken which bead on the project's page. LaunchBox finds the calling session from its processes, so a tool never
+takes a session name. No tool starts a run, closes a bead or approves anything.
+
+```bash
+claude mcp add --scope user launchbox -- node "$PWD/bin/launchbox-mcp.mjs"   # connect Claude Code
+agy mcp add launchbox node "$PWD/bin/launchbox-mcp.mjs"                      # connect Antigravity
+claude mcp remove --scope user launchbox                                     # disconnect
+agy mcp remove launchbox
+```
 
 **The sessions dashboard** (`lib/dashboard.js`, Sessions → Dashboard) is a separate program,
 [claude-sessions-dashboard](https://github.com/wannabemrrobot/claude-sessions-dashboard): clone it

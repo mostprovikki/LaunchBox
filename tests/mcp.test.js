@@ -89,7 +89,7 @@ test('tools/list names every file in mcp/tools', async (t) => {
   const { result } = await p.send('tools/list', {});
   const files = readdirSync(TOOLS).filter((f) => f.endsWith('.mjs')).map((f) => f.slice(0, -4).replaceAll('-', '_')).sort();
   assert.ok(files.includes('whoami'));
-  assert.deepEqual(result.tools.map((x) => x.name), files);
+  assert.deepEqual(result.tools.map((x) => x.name).sort(), files);
   for (const x of result.tools) {
     assert.deepEqual(Object.keys(x).sort(), ['description', 'inputSchema', 'name'], 'nothing of ours goes out');
     assert.equal(x.inputSchema.type, 'object');

@@ -35,6 +35,7 @@ import { createBudgetPolicy, ASSUMED_COST_PCT, MIN_SAMPLES } from './lib/budget.
 import { createBurst, BURST_DEFAULTS } from './lib/burst.js';
 import { createBeads } from './lib/beads.js';
 import { createAgentBeads } from './lib/agent-beads.js';
+import { createAgentMessages } from './lib/agent-messages.js';
 import { localiseGraphHtml } from './lib/beads-graph.js';
 import { createWorktrees } from './lib/worktree.js';
 import { fitOf, isOneLabel, isSchedulerActor } from './lib/beads.js';
@@ -420,6 +421,7 @@ export function createApp({
   publicDir = join(ROOT, 'public'),
   dashboard = null,
   mac = null,
+  messages = null,
 }) {
   const app = express();
   const agents = createAgents(extensions);
@@ -1455,6 +1457,15 @@ export function createApp({
     if (!agentBeads) throw Object.assign(new Error('the task lists are not available here'), { status: 503 });
     return agentBeads[what](body);
   }));
+
+  // Messages between agents (lib/agent-messages.js). The GET is for the owner's page.
+  const messageRoute = (work) => macRoute((body) => {
+    if (!messages) throw Object.assign(new Error('there are no messages here'), { status: 503 });
+    return work(body);
+  });
+  app.get('/api/v2/agent-messages', messageRoute(() => messages.all()));
+  for (const what of ['agents', 'send', 'read']) app.post(`/api/v2/agent-messages/${what}`, messageRoute((body) => messages[what](body)));
+
   app.put('/api/v2/mac/note', macRoute((body) => mac.addNote(body)));
   app.delete('/api/v2/mac/note', macRoute((body) => mac.endNote(body)));
   app.post('/api/v2/mac/ask', macRoute((body) => mac.ask(body)));
@@ -2514,8 +2525,10 @@ export function createApp({
     try {
       const label = await autoLabelOf(project, res);
       if (!label) return;
-      const rows = await beads.readyAll(project);
+      const [rows, taken] = await Promise.all([beads.readyAll(project), beads.taken(project)]);
       res.json({
+        // LaunchBox's own runs are on the page already, from GET /api/jobs.
+        taken: taken.filter((b) => !isSchedulerActor(b.assignee)).map((b) => ({ id: b.id, title: b.title, holder: b.assignee, since: b.startedAt })),
         beads: rows.map((b) => ({
           id: b.id, title: b.title, priority: b.priority, given: b.labels.includes(label), ...fitOf(b),
         })),
@@ -3202,7 +3215,9 @@ export async function main({ publicDir, dashboardFile = join(ROOT, DASHBOARD_FIL
   });
   const mac = createMacLoad({ db });
   mac.start();
-  const app = createApp({ db, runner, scheduler, extensions, awake, usage, budget, pause, projects, beads, branches, burst, sessions, approval, originPort: port, publicDir, dashboard, mac });
+  const messages = createAgentMessages({ db, mac });
+  messages.start();
+  const app = createApp({ db, runner, scheduler, extensions, awake, usage, budget, pause, projects, beads, branches, burst, sessions, approval, originPort: port, publicDir, dashboard, mac, messages });
   // Deliberately no callback arg here: Express's app.listen(port, host, cb) wraps
   // cb with once() and registers it via BOTH server.once('error', done) and
   // server.listen(..., done) — so on EADDRINUSE the "success" callback fires

@@ -43,8 +43,8 @@ const NO_ROUTE = fail(404, '<pre>Cannot GET</pre>'); // what Express says for an
 // ------------------------------------------------------------ the page
 let copies = 0;
 /** `replies`: "METHOD path" -> a body, a fail(), or a function of the sent body. */
-async function open(t, projects, { hash = '#projects/tidepool', beads = BEADS, inbox = {}, jobs = [], bd = { path: 'bd', version: '1.1.0', error: null }, replies = {}, narrow = false } = {}) {
-  const world = { projects, beads, inbox: { waiting: [], handedBack: [], ...inbox }, jobs, bd, triage: { ...TRIAGE }, replies, down: false };
+async function open(t, projects, { hash = '#projects/tidepool', beads = BEADS, taken = [], inbox = {}, jobs = [], bd = { path: 'bd', version: '1.1.0', error: null }, replies = {}, narrow = false } = {}) {
+  const world = { projects, beads, taken, inbox: { waiting: [], handedBack: [], ...inbox }, jobs, bd, triage: { ...TRIAGE }, replies, down: false };
   const calls = [];
   const timers = new Map();
   globalThis.setInterval = (fn, ms) => { const id = { ms }; timers.set(id, fn); return id; };
@@ -60,7 +60,7 @@ async function open(t, projects, { hash = '#projects/tidepool', beads = BEADS, i
     else if (name === 'GET /api/projects') out = { projects: world.projects, bd: world.bd, roots: [], pollSec: 60 };
     else if (name === 'GET /api/v2/inbox') out = world.inbox;
     else if (name === 'GET /api/jobs') out = { jobs: world.jobs };
-    else if (/^GET \/api\/v2\/projects\/[^/]+\/ready-all$/.test(name)) out = { beads: world.beads };
+    else if (/^GET \/api\/v2\/projects\/[^/]+\/ready-all$/.test(name)) out = { beads: world.beads, taken: world.taken };
     else if (/^GET \/api\/v2\/projects\/[^/]+\/triage$/.test(name)) out = world.triage;
     assert.ok(out, `the page asked for ${name}`);
     if (typeof out === 'function') out = await out(body);
@@ -182,6 +182,19 @@ test('long groups are cut, and one tap shows the rest', async (t) => {
   await press(act('more'));
   await poll();
   assert.equal(ids('Need you').length, 5);
+});
+
+test('what a session has taken is a group of its own: who, since when, and nothing to press', async (t) => {
+  const bad = '<img src=x onerror=alert(1)>';
+  await open(t, [project('tidepool')], { taken: [
+    { id: 'td-40', title: 'Undo works', holder: 'claude:Editor@wG:p8', since: at(9) },
+    { id: 'td-41', title: bad, holder: bad, since: null },
+  ] });
+  assert.deepEqual(ids('Taken'), ['td-40', 'td-41']);
+  assert.match(text(bead('td-40')), /Undo works ?Claude in Editor, since .*\d\d:\d\d$/);
+  assert.match(text(bead('td-41')), /<img src=x onerror=alert\(1\)>$/);
+  assert.equal($$('#p-beads img').length, 0);
+  assert.equal(bead('td-40').querySelector('button,a'), null);
 });
 
 // ------------------------------------------------------------ give and take back

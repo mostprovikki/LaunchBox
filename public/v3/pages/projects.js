@@ -236,7 +236,7 @@ export default function projects({ id, query }, host) {
     const now = Date.now();
     const info = infoOf(p.id);
     const slot = (key, html) => put($(`#p-${key}`, pane), html);
-    const groups = beadGroups({ project: p, beads: info.beads ?? [], handed: info.handed, running: info.running, editable: info.editable });
+    const groups = beadGroups({ project: p, beads: info.beads ?? [], taken: info.taken ?? [], now, handed: info.handed, running: info.running, editable: info.editable });
     const given = info.beads && (groups.find((g) => g.key === 'given')?.rows.length ?? 0);
     slot('head', headHtml(p, narrow, open, given));
     if (slot('menu', open ? menuHtml(p) : '') && open) {
@@ -345,8 +345,8 @@ export default function projects({ id, query }, host) {
   /** {beads} or {failed}. Without the route of ready-all only the given beads are known. */
   async function readReady(info) {
     try {
-      const { beads } = await api('GET', `${v2(id)}/ready-all`);
-      return { beads, editable: true };
+      const { beads, taken } = await api('GET', `${v2(id)}/ready-all`);
+      return { beads, taken, editable: true };
     } catch (err) {
       const noRoute = err.status === 501 || (err.status === 404 && !err.code);
       if (!noRoute) return { failed: { code: err.code ?? null, message: err.message } };
