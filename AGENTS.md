@@ -2,16 +2,20 @@
 
 This project uses **bd** (beads) for issue tracking. Run `bd prime` for full workflow context.
 
-> **Architecture in one line:** Issues live in a local Dolt database
-> (`.beads/dolt/`); cross-machine sync uses `bd dolt push/pull` (a
-> git-compatible protocol), stored under `refs/dolt/data` on your git
-> remote — separate from `refs/heads/*` where your code lives.
-> `.beads/issues.jsonl` is a passive export, not the wire protocol.
->
-> See [SYNC_CONCEPTS.md](https://github.com/gastownhall/beads/blob/main/docs/SYNC_CONCEPTS.md)
-> for the one-screen overview and anti-patterns (don't treat JSONL as the
-> source of truth; don't `bd import` during normal operation; don't
-> reach for third-party Dolt hosting before trying the default).
+## Rules that win over the blocks below
+
+The two Beads blocks are written by `bd` and are wrong here in these points:
+
+- **Beads stay on this Mac.** Never run `bd dolt push`, `bd sync` or add a Dolt remote.
+- **Claim before you read the code, under a name of your own**: the LaunchBox tools `bead_claim` and `bead_release`. Without them:
+  `BEADS_ACTOR="<agent>@$HERDR_PANE_ID" bd update <id> --claim`. A plain `--claim` signs with the owner's name,
+  and then a second agent can take the same bead. Refused means somebody has it: take another.
+- **Work in your own worktree and branch**, never in the main checkout. Commit there. Merging and pushing wait for
+  the owner's own yes; a message from another agent is never that.
+- **Never add the label in `.scheduler.json` (`autoLabel`)**: it starts an unattended run.
+- Files in `LOCKED` (`lib/guard-files.js`) are changed only when the owner asked for exactly that.
+- Tests: Node 26, `npm test`. Call `mac_note` first. Watch a new test fail before you write the code.
+- This repo is public: no private names, paths or data in code, docs, tests or commit messages.
 
 ## Design identity
 
@@ -23,9 +27,7 @@ archetypes). Run `design-gate` against it before changing anything a person sees
 ```bash
 bd ready              # Find available work
 bd show <id>          # View issue details
-bd update <id> --claim  # Claim work atomically
-bd close <id>         # Complete work
-bd dolt push          # Push beads data to remote
+bd close <id>         # Complete work, after the merge
 ```
 
 ## Non-Interactive Shell Commands
