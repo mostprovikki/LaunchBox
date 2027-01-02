@@ -115,12 +115,14 @@ one fixed message to a heavy session in a herdr tab. No agent leaves a note yet:
 in their own tab. Each file in `mcp/tools/` is one tool; `mcp/server.mjs` says at its top how to add one. `whoami`
 names the calling tab; `bead_ready`, `bead_claim` and `bead_release` take and hand back a task under a name of the
 agent's own (`claude:Editor@wG:p8`, `lib/agent-beads.js`), so that two agents cannot hold the same one.
+`bead_file` files a new task, never with a label, so it starts nothing.
 `mac_status`, `mac_note` and `mac_note_done` say who uses the CPU and why (the Mac page). `agents_list`,
 `message_send` and `messages_read` carry messages between agents: LaunchBox types only one fixed line into a tab, and
 hands a message over marked as another agent's words (`lib/agent-messages.js`). You see them on the Mac page, and who
 has taken which bead on the project's page. LaunchBox finds the calling session from its processes, so a tool never
 takes a session name. No tool starts a run, closes a bead or approves anything. Connect the agents to the approved
 copy, which is there after the first start, and not to this folder: here a change would run before you have read it.
+`runs_now` says what runs and waits now, and `run_result` how the last run of a bead ended, with the run's closing message (at most 1500 characters, marked as the agent's words) and never the rest of its log (`lib/agent-runs.js`).
 
 ```bash
 MCP="$HOME/.launchbox/approved/files/bin/launchbox-mcp.mjs"

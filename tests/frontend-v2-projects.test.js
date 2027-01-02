@@ -567,7 +567,7 @@ test('jsdom: project detail says which project is missing rather than rendering 
   mockFetch({ '/api/projects': { projects: [], bd: {}, roots: [], pollSec: 60 }, '/api/bursts': { active: null } });
   const { default: project } = await import(`../public/v2/pages/project.js?case=missing${Date.now()}`);
   project(new URLSearchParams('id=nope'));
-  await settle(); await settle();
+  await waitFor(() => /not registered any more/.test(document.querySelector('#v2-page').textContent));
 
   const page = document.querySelector('#v2-page');
   assert.match(page.textContent, /not registered any more/);

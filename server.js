@@ -36,6 +36,7 @@ import { createBurst, BURST_DEFAULTS } from './lib/burst.js';
 import { createBeads } from './lib/beads.js';
 import { createAgentBeads } from './lib/agent-beads.js';
 import { createAgentMessages } from './lib/agent-messages.js';
+import { createAgentRuns } from './lib/agent-runs.js';
 import { localiseGraphHtml } from './lib/beads-graph.js';
 import { createWorktrees } from './lib/worktree.js';
 import { fitOf, isOneLabel, isSchedulerActor } from './lib/beads.js';
@@ -1451,9 +1452,10 @@ export function createApp({
   app.post('/api/v2/mac/who', macRoute((body) => mac.who(body))); // mcp/tools/whoami.mjs
 
   // Beads for agents (lib/agent-beads.js, mcp/tools/bead-*.mjs). The token is enough, as for the
-  // notes: a claim starts nothing, and what it takes out of the queue only its holder puts back.
+  // notes: a claim starts nothing, and what it takes out of the queue only its holder puts back. A
+  // filed bead has no label, so it starts nothing either.
   const agentBeads = beads && mac ? createAgentBeads({ db, beads, mac }) : null;
-  for (const what of ['ready', 'claim', 'release']) app.post(`/api/v2/agent-beads/${what}`, macRoute((body) => {
+  for (const what of ['ready', 'claim', 'release', 'file']) app.post(`/api/v2/agent-beads/${what}`, macRoute((body) => {
     if (!agentBeads) throw Object.assign(new Error('the task lists are not available here'), { status: 503 });
     return agentBeads[what](body);
   }));
@@ -1465,6 +1467,15 @@ export function createApp({
   });
   app.get('/api/v2/agent-messages', messageRoute(() => messages.all()));
   for (const what of ['agents', 'send', 'read']) app.post(`/api/v2/agent-messages/${what}`, messageRoute((body) => messages[what](body)));
+
+  // What runs, and how a bead's last run ended, for agents (lib/agent-runs.js, mcp/tools/runs-now.mjs and
+  // run-result.mjs). Both only read; of a run's log only the closing message leaves, at most 1500 characters.
+  const agentRuns = createAgentRuns({ db, branches });
+  const runsRoute = (work) => async (req, res) => {
+    try { res.json(await work(req.body ?? {})); } catch (err) { res.status(err.status ?? 500).json({ error: err.message }); }
+  };
+  app.get('/api/v2/agent-runs/now', runsRoute(() => agentRuns.now()));
+  app.post('/api/v2/agent-runs/result', runsRoute((body) => agentRuns.result(body)));
 
   app.put('/api/v2/mac/note', macRoute((body) => mac.addNote(body)));
   app.delete('/api/v2/mac/note', macRoute((body) => mac.endNote(body)));
