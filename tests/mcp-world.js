@@ -27,6 +27,8 @@ export async function agentWorld(t, { tree, panes, more = () => ({}) }) {
   const exec = async (file, args) => {
     if (file === '/bin/ps') return Object.entries(w.tree).map(([pid, [ppid, cmd]]) => `${pid} ${ppid} 0:${(w.cpu[pid] ?? 0).toFixed(2)} 1000 ${cmd}`).join('\n');
     const what = args.slice(0, 2).join(' ');
+    if (what === 'agent explain') return JSON.stringify(w.panes[args[3].split(':')[0]].screen ?? { state: 'idle', matched_rule: { id: 'live_prompt_box' }, visible_blocker: false });
+    if (what === 'agent read') return '';
     if (what === 'agent prompt') {
       if (w.refuse) throw Object.assign(new Error('x'), { stderr: w.refuse });
       w.typed.push(args.slice(2));

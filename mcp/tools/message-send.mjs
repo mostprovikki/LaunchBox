@@ -10,5 +10,5 @@ export const inputSchema = {
 
 export async function run({ to, text }, { call, caller }) {
   const r = await call('POST', '/api/v2/agent-messages/send', { pid: caller.pid, to, text });
-  return `Sent to ${r.to}. ${r.told ? 'Its tab was told.' : 'Its tab will be told later: it was told a moment ago, or the owner is using it.'} Do not wait for an answer: go on with your work.`;
+  return `Sent to ${r.to}. ${r.told ? 'Its tab was told.' : 'Its tab will be told later: it was told a moment ago, or this is not a good moment to type there.'} Do not wait for an answer: go on with your work.`;
 }

@@ -81,6 +81,16 @@ test('nothing is typed into the tab the owner looks at: a half-written line coul
   assert.equal(w.typed.length, 1);
 });
 
+test('nothing is typed while the tab shows a screen that LaunchBox does not know', async (t) => {
+  const w = await world(t);
+  w.panes.w2.screen = { state: 'idle', matched_rule: null, visible_blocker: false };
+  assert.match((await send(w, CLAUDE, SPARE, 'one')).text, /will be told later/);
+  assert.deepEqual(w.typed, []);
+  w.panes.w2.screen = null;
+  await w.messages.nudgeAll();
+  assert.equal(w.typed.length, 1);
+});
+
 test('a tab is told at most once in five minutes, and once for the same messages', async (t) => {
   const w = await world(t);
   await Promise.all([send(w, CLAUDE, SPARE, 'one'), send(w, CLAUDE, SPARE, 'two')]);

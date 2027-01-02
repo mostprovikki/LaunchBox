@@ -41,6 +41,8 @@ function world(t, { cores = 10 } = {}) {
     }
     if (!w.herdr) throw new Error('no herdr');
     const what = args.slice(0, 2).join(' ');
+    if (what === 'agent explain') return JSON.stringify(w.screen ?? { state: 'idle', matched_rule: { id: 'live_prompt_box' }, visible_blocker: false });
+    if (what === 'agent read') return w.footer ?? '';
     if (what === 'agent prompt') { w.sent.push(args); if (w.refuse) throw Object.assign(new Error('x'), w.refuse); return ''; }
     return JSON.stringify({ result: {
       'pane list': { panes: paneList }, 'tab list': { tabs: [{ tab_id: 'a', label: 'Film' }, { tab_id: 'b', label: 'Spare' }] },
@@ -239,6 +241,28 @@ test('ask: who cannot be asked, and what herdr refused', async (t) => {
   await assert.rejects(w.mac.ask({ key: FILM }), { status: 409, message: /waits for an answer from you/ });
   w.refuse = { stderr: 'boom' };
   await assert.rejects(w.mac.ask({ key: FILM }), { status: 502 }, 'a message that was not sent can be sent again at once');
+});
+
+// Seen with a real Antigravity tab: its first-run terms screen is "idle" to herdr, because no rule of
+// herdr fits it, and the Enter after our line would have answered it.
+test('nothing is typed into a screen that is not known to be a prompt', async (t) => {
+  const w = world(t);
+  await w.pass(); await w.pass();
+  const unknown = { state: 'idle', matched_rule: null, visible_blocker: false, fallback_reason: 'default_known_agent_idle_fallback' };
+  const no = async (screen, footer, why) => {
+    Object.assign(w, { screen, footer });
+    await assert.rejects(w.mac.ask({ key: FILM }), { status: 409, message: /shows a question or a screen that LaunchBox does not know: open its tab/ }, why);
+    await assert.rejects(w.mac.type('w1:p1', 'x'), { status: 409 }, why);
+  };
+  await no(unknown, 'I agree to the terms\n  [Previous]  [Done]\n  ↑/↓ navigate · enter toggle\n   auto · Gemini', 'a screen nobody knows');
+  await no(unknown, '? for shortcuts\nsomething it said\n> [ ] Yes\n  ↑/↓ navigate · enter toggle\n   auto', 'the words stand higher up');
+  await no({ state: 'blocked', matched_rule: { id: 'permission_prompt' }, visible_blocker: true }, '? for shortcuts', 'a question');
+  await no({ state: 'idle', matched_rule: { id: 'x' }, visible_blocker: true }, '', 'a question under another name');
+  await no({ state: 'blocked', matched_rule: { id: 'x' }, visible_blocker: false }, '', 'blocked, and not said twice');
+  assert.equal(w.sent.length, 0);
+  Object.assign(w, { screen: unknown, footer: '────\n>\n────\n? for shortcuts      auto · Gemini\n\n' }); // Antigravity at its prompt
+  await w.mac.ask({ key: FILM });
+  assert.equal(w.sent.length, 1);
 });
 
 test('the files of open Claude sessions are read, and a broken one is passed over', () => {
