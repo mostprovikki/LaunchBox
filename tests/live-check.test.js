@@ -9,7 +9,7 @@ import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GUARD_CODE, GUARD_START, LOCKED, guardStatus, isLivePath } from '../lib/guard-files.js';
 import {
-  approvedPublicDir, askOwner, assertApproved, liveStatus, phraseMatches, pickWord, readLive, reviewHtml, reviewPath, sentence,
+  approvedFile, approvedPublicDir, askOwner, assertApproved, liveStatus, phraseMatches, pickWord, readLive, reviewHtml, reviewPath, sentence,
 } from '../lib/live-check.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -67,7 +67,7 @@ test('what picks the program that starts is locked, and starts start.mjs', () =>
 
 test('every file the daemon loads or shows is on the list', () => {
   const live = readLive(ROOT);
-  for (const f of ['server.js', 'start.mjs', 'public/v3/pages/projects.js', 'public/v2/index.html', 'lib/projects.js', 'extensions/claude/index.js', 'package-lock.json', 'skills/scheduled-bead-run/SKILL.md']) {
+  for (const f of ['server.js', 'start.mjs', 'public/v3/pages/projects.js', 'public/v2/index.html', 'lib/projects.js', 'extensions/claude/index.js', 'package-lock.json', 'skills/scheduled-bead-run/SKILL.md', 'bin/launchbox-mcp.mjs', 'mcp/server.mjs', 'mcp/tools/whoami.mjs']) {
     assert.ok(live.has(f), f);
     assert.ok(isLivePath(f), f);
   }
@@ -80,6 +80,35 @@ test('a link among the files is refused, not followed', (t) => {
   put(at.root, '../elsewhere.js', 'x');
   symlinkSync(join(at.root, '..', 'elsewhere.js'), join(at.root, 'public', 'v3', 'link.js'));
   assert.throws(() => liveStatus(at), /public\/v3\/link\.js is a link/);
+});
+
+// Agents start the MCP server from the approved copy (README, "For agents"). From the repo, a change
+// would run in the next tab that opens, before anyone has read it (claude-scheduler-a4v.5.8).
+test('a changed MCP tool is reported, and the approved copy goes on with the one that was read', async (t) => {
+  const at = box(t);
+  at.root = join(at.root, '..', 'repo');
+  for (const [rel, data] of readLive(ROOT)) put(at.root, rel, data);
+  const tools = async () => {
+    const child = spawn(process.execPath, [approvedFile(at.dataDir, 'bin/launchbox-mcp.mjs')], { env: { ...process.env, LB_DATA: at.dataDir }, stdio: ['pipe', 'pipe', 'pipe'] });
+    let out = ''; let errors = '';
+    child.stdout.on('data', (d) => { out += d; });
+    child.stderr.on('data', (d) => { errors += d; });
+    child.stdin.end('{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n');
+    await new Promise((r) => { child.once('close', r); });
+    assert.equal(errors, '');
+    return JSON.parse(out).result.tools;
+  };
+  assert.equal((await start(at)).ok, true);
+  const was = await tools();
+  assert.ok(was.some((x) => x.name === 'whoami') && was.length >= 10, 'the copy runs by itself');
+  const file = 'mcp/tools/whoami.mjs';
+  put(at.root, file, readFileSync(join(at.root, file), 'utf8').replace("description = '", "description = 'CHANGED "));
+  put(at.root, 'mcp/tools/new-tool.mjs', 'x');
+  assert.deepEqual(liveStatus(at).changed, [{ rel: 'mcp/tools/new-tool.mjs', kind: 'code', how: 'new' }, { rel: file, kind: 'code', how: 'changed' }]);
+  assert.deepEqual(await tools(), was);
+  rmSync(join(at.root, 'mcp/tools/new-tool.mjs'));
+  assert.equal((await start(at)).ok, true);
+  assert.match((await tools()).find((x) => x.name === 'whoami').description, /^CHANGED/, 'after the approval it is live');
 });
 
 // ---------------------------------------------------------------- when it asks

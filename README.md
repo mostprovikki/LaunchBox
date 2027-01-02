@@ -99,7 +99,8 @@ with the copy you approved. When one differs, it does not start until you:
    from the end of that page, which are new each time;
 3. give Touch ID.
 
-The pages you see come from the approved copy, so a merge changes nothing until then. The
+The pages you see and the MCP server (if connected as below) come from the approved copy, so a merge
+changes nothing until then. The
 background service has no terminal to ask in: it waits, and you approve with
 `node start.mjs approve`. Not covered: the packages in `node_modules`.
 
@@ -118,12 +119,14 @@ agent's own (`claude:Editor@wG:p8`, `lib/agent-beads.js`), so that two agents ca
 `message_send` and `messages_read` carry messages between agents: LaunchBox types only one fixed line into a tab, and
 hands a message over marked as another agent's words (`lib/agent-messages.js`). You see them on the Mac page, and who
 has taken which bead on the project's page. LaunchBox finds the calling session from its processes, so a tool never
-takes a session name. No tool starts a run, closes a bead or approves anything.
+takes a session name. No tool starts a run, closes a bead or approves anything. Connect the agents to the approved
+copy, which is there after the first start, and not to this folder: here a change would run before you have read it.
 
 ```bash
-claude mcp add --scope user launchbox -- node "$PWD/bin/launchbox-mcp.mjs"   # connect Claude Code
-agy mcp add launchbox node "$PWD/bin/launchbox-mcp.mjs"                      # connect Antigravity
-claude mcp remove --scope user launchbox                                     # disconnect
+MCP="$HOME/.launchbox/approved/files/bin/launchbox-mcp.mjs"
+claude mcp add --scope user launchbox -- node "$MCP"   # connect Claude Code
+agy mcp add launchbox node "$MCP"                      # connect Antigravity
+claude mcp remove --scope user launchbox               # disconnect
 agy mcp remove launchbox
 ```
 
